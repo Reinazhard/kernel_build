@@ -156,6 +156,31 @@ def topological_sort(nodes, edges):
             dfs(node)
     return result
 
+def parse_build_env():
+    env_vars = {}
+    # Check current working directory, then script's directory for build.env
+    paths = [
+        os.path.join(os.getcwd(), 'build.env'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build.env')
+    ]
+    for p in paths:
+        if os.path.isfile(p):
+            try:
+                with open(p, 'r', encoding='utf-8', errors='ignore') as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line or line.startswith('#'):
+                            continue
+                        m = re.match(r'^\s*(?:export\s+)?([A-Za-z0-9_-]+)\s*=\s*(.*)', line)
+                        if m:
+                            key = m.group(1)
+                            val = m.group(2).strip('"\'')
+                            env_vars[key] = val
+                break
+            except Exception:
+                pass
+    return env_vars
+
 def main():
     if len(sys.argv) < 3:
         print("Usage: python3 gen_dlkm_sources.py <oot_modules_dir> <modules_list_file> [platform1 platform2 ...]")
@@ -168,16 +193,21 @@ def main():
     # 1. Trailing command-line arguments override everything
     platforms = [p.lower() for p in sys.argv[3:]]
     if not platforms:
-        # 2. Check and combine environment variables
-        target_env = os.environ.get("TARGET_PLATFORMS", "")
+        # Load variables from build.env file if present
+        env_vars = parse_build_env()
+        
+        # 2. Check TARGET_PLATFORMS environment variable or parsed build.env variable
+        target_env = os.environ.get("TARGET_PLATFORMS") or env_vars.get("TARGET_PLATFORMS", "")
         if target_env:
             platforms.extend([p.strip().lower() for p in re.split(r'[,\s]+', target_env) if p.strip()])
             
-        device_env = os.environ.get("DEVICE_NAME", "")
+        # 3. Check DEVICE_NAME environment variable or parsed build.env variable
+        device_env = os.environ.get("DEVICE_NAME") or env_vars.get("DEVICE_NAME", "")
         if device_env:
             platforms.append(device_env.strip().lower())
             
-        extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS", "")
+        # 4. Check EXTRA_KBUILD_FLAGS environment variable or parsed build.env variable
+        extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS") or env_vars.get("EXTRA_KBUILD_FLAGS", "")
         if extra_flags:
             matches = re.findall(r'\bCONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)\s*=\s*y\b', extra_flags)
             if matches:
