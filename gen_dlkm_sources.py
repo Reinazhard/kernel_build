@@ -64,8 +64,22 @@ def scan_directory_configs(dir_path):
     configs = {}
     if not os.path.isdir(dir_path):
         return configs
+        
+    exclude_platforms = {
+        'bengal', 'holi', 'waipio', 'kalama', 'pineapple', 'kona', 'lito', 
+        'sa8155', 'sa6155', 'sm8150', 'sm6150', 'trinket', 'sdx', 'sdxlemur', 
+        'sdxkova', 'blair', 'msmnile', 'gen4', 'qcs405'
+    }
+    
     for root, dirs, files in os.walk(dir_path):
+        # Skip subdirectories matching other platforms
+        dirs[:] = [d for d in dirs if not any(p in d.lower() for p in exclude_platforms)]
+        
         for f in files:
+            # Skip files matching other platforms
+            if any(p in f.lower() for p in exclude_platforms):
+                continue
+                
             if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
                 filepath = os.path.join(root, f)
                 try:
