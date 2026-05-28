@@ -227,12 +227,6 @@ build_oot_modules() {
 
              local root_var_name="$root_var"
              local root_val="$src_path"
-             local needs_slash=0
-
-             # Compatibility check for legacy variables requiring trailing slash
-             if [[ "$root_var_name" == MSM_*_ROOT ]] || [[ "$root_var_name" == SYNC_FENCE_ROOT ]] || [[ "$root_var_name" == VIDEO_ROOT ]] || [[ "$root_var_name" == WLAN_PLATFORM_ROOT ]]; then
-                 needs_slash=1
-             fi
 
              # Support ROOT_VAR=relative_override syntax in build.env to override path fallback
              if [[ "$root_var" == *=* ]]; then
@@ -240,12 +234,8 @@ build_oot_modules() {
                  IFS='=' read -r root_var_name rel_override <<< "$root_var"
                  root_val=$(realpath -m "$src_path/$rel_override")
                  if [[ "$rel_override" == */ ]]; then
-                     needs_slash=1
+                     root_val="${root_val}/"
                  fi
-             fi
-
-             if [ "$needs_slash" -eq 1 ]; then
-                 root_val="${root_val}/"
              fi
 
             # Surgically extract KBUILD_OPTIONS from Makefile if it exists
