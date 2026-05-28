@@ -66,6 +66,8 @@ This document provides a detailed reference for the variables and functions used
 - `SYSTEM_DLKM_MODULES_LIST`: Path to the load list for the system partition.
 - `VENDOR_DLKM_MODULES_LIST`: Path to the load list for the vendor partition.
 - `VENDOR_BOOT_MODULES_LIST`: Path to modules included in the ramdisk.
+- `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME`: Name of the custom vendor boot ramdisk fragment containing compiled modules (e.g. `"dlkm"`). If set, `initramfs.img` is compiled as a standalone fragment.
+- `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_MKBOOTIMG_ARGS`: Optional extra mkbootimg arguments for the fragment.
 
 ### Out-of-Tree (OOT) Modules
 - `OOT_MODULE_DIRS`: Directories to search for compiled `.ko` files after OOT building.
@@ -109,3 +111,84 @@ This script is the entry point for new environments:
 1. **Cloning**: Clones the build repository to `./build-kernel`.
 2. **Symlinking**: Maps the core scripts to the project root for easy access.
 3. **Pre-flight Validation**: Checks that the local system has the necessary binaries in `./build-kernel/tools` to successfully package Android images.
+
+---
+
+## Flashing & Deployment Guides
+
+KOMI supports packaging in both partition images (`bootimg`) and seamless flashable zip archives (`anykernel3`). 
+
+Below are comprehensive instructions for flashing, using the **Pixel 6 series (GS101, Android 12+, Boot Header v4)** as a reference design.
+
+### 1. Flashing Method: `bootimg` (Traditional Partition Replacement)
+
+This method flashes partition-level replacements directly using `fastboot`. It requires you to boot the device into the bootloader and flash the individual blocks.
+
+#### Step 1: Boot into Bootloader
+```bash
+adb reboot bootloader
+```
+
+#### Step 2: Flash the Primary Boot and DTBO Partitions
+```bash
+# Flash the main boot image (contains kernel only when init_boot is present)
+fastboot flash boot        dist/boot.img
+
+# Flash the compiled DTBO overlay
+fastboot flash dtbo        dist/dtbo.img
+
+# Flash the generic first-stage ramdisk (required for Android 13+ devices)
+fastboot flash init_boot   dist/init_boot.img
+```
+
+#### Step 3: Flash the Vendor Boot partition (using named fragments if configured)
+If `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME="dlkm"` is set, you can flash *only* the compiled modules ramdisk fragment and the DTB to avoid overwriting your stock OEM vendor_boot:
+```bash
+fastboot flash --dtb dist/dtb.img vendor_boot:dlkm dist/initramfs.img
+```
+*Otherwise, if using a monolithic vendor boot partition without named fragments, flash the entire image:*
+```bash
+fastboot flash vendor_boot dist/vendor_boot.img
+```
+
+#### Step 4: Flash the Dynamic Module Partitions (in Fastbootd mode)
+```bash
+# Boot the device into fastbootd
+fastboot reboot fastboot
+
+# Flash the system/vendor dynamic loader kernel modules partitions
+fastboot flash vendor_dlkm dist/vendor_dlkm.img
+fastboot flash system_dlkm dist/system_dlkm.img
+```
+
+#### Step 5: Reboot
+```bash
+fastboot reboot
+```
+
+---
+
+### 2. Flashing Method: `anykernel3` (On-Device Flashable ZIP)
+
+This is the recommended deployment method for rapid iteration. AnyKernel3 targets the active `boot` partition on-device and patches only the kernel binary, preserving your stock ramdisk, sepolicy, and configurations.
+
+There are two primary ways to deploy an AnyKernel3 package:
+
+#### Method A: Flashing via Kernel Flasher / Kernel Manager (Recommended for Rooted Users)
+The most convenient way to flash the AnyKernel3 zip is directly on-device using a **Kernel Flasher** or **Kernel Manager** app with root permissions.
+> [!NOTE]
+> Since the user interface and specific buttons depend entirely on the app you choose, exact step-by-step instructions are not provided.
+
+#### Method B: Flashing via Recovery Sideload
+If you are not rooted or prefer flashing via recovery, you can use **LineageOS Recovery** (or similar AOSP-derived recoveries that allows flashing unsigned images).
+
+##### Step 1: Boot directly into Sideload mode
+LineageOS Recovery supports booting directly into ADB Sideload mode from user space:
+```bash
+adb reboot sideload
+```
+
+##### Step 2: Sideload the generated KOMI AnyKernel3 package
+```bash
+adb sideload dist/KOMI-Kernel-annibale.zip
+```
