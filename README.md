@@ -18,6 +18,24 @@ This will:
 ### 2. Configure
 Edit `build.env` to match your device requirements, paths, and module lists.
 
+#### Optional: Auto-Generate OOT Module Configurations (DLKM_SOURCES)
+If your workspace uses Out-of-Tree (OOT) modules, you can use the OOT source scanner to automatically analyze and generate the `DLKM_SOURCES` array in `build.env`.
+
+Assuming you have initialized your environment with `envsetup.sh`:
+```bash
+# Run the OOT source scanner utility from the repository
+python3 ./build-kernel/gen_dlkm_sources.py <oot_modules_dir> <modules_list_file>
+
+# Example:
+python3 ./build-kernel/gen_dlkm_sources.py sm8750-modules modules.load
+```
+
+The script automatically:
+- Reads your target platform configurations from your active shell environment or statically parses `build.env` (analyzing `$DEVICE_NAME` and `$EXTRA_KBUILD_FLAGS`).
+- Recursively scans the OOT directory, extracting Kbuild options, KBUILD_EXTRA_SYMBOLS dependencies, and custom Makefile configurations.
+- Filters and whitelists only the configurations relevant to your active SoC target.
+- Generates and prints a topologically sorted `DLKM_SOURCES` array block to `stdout` which you can review and paste directly into your `build.env`.
+
 ### 3. Build
 Use the unified build script to compile and package:
 
@@ -37,6 +55,7 @@ Use the unified build script to compile and package:
 - `build.env`: Central configuration file for device-specific variables.
 - `build_utils.sh`: Internal helper functions for image assembly and module handling.
 - `envsetup.sh`: Bootstrap script for repository initialization.
+- `gen_dlkm_sources.py`: Universal OOT module configuration generator and platform whitelister.
 - `tools/`: Prebuilt AOSP binaries (mkbootimg, avbtool, etc.).
 - `DOCS.md`: Comprehensive technical documentation.
 

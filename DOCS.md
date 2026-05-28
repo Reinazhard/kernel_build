@@ -114,6 +114,23 @@ This script is the entry point for new environments:
 
 ---
 
+## `gen_dlkm_sources.py` OOT Source Scanner
+
+The `gen_dlkm_sources.py` script is a universal developer utility that automatically scans and generates correct out-of-tree module configurations for the `DLKM_SOURCES` array in `build.env`.
+
+### Execution Flow & Logic
+1. **Modules Loader List Matching**: Reads your requested module load list (e.g., `modules.load`) to match exact target drivers and folder names under the OOT modules directory.
+2. **Platform-Specific Filtering**:
+   - Auto-detects target platform filters from active environment variables or by statically parsing `build.env` (checking `$TARGET_PLATFORMS`, `$DEVICE_NAME`, and `$EXTRA_KBUILD_FLAGS`).
+   - Trailing command-line arguments completely override the environment-detected platforms.
+   - If target platforms are specified (e.g. `sun`, `annibale`), it ignores platform-specific files (`.conf` and non-generic `.mk`) that do not match the whitelist, preventing the merging of conflicting legacy configurations (like compiling SM8150 drivers on SM8750).
+   - If no platforms are specified, it remains fully universal and extracts options across all config files.
+3. **Option & Symbol Extraction**: Recursively parses all local Makefiles, Kbuild files, and platform configs to extract custom Kbuild options and inter-module dependencies via `KBUILD_EXTRA_SYMBOLS`.
+4. **Topological Dependency Sort**: Performs a depth-first search (DFS) topological sort to correctly order OOT module paths based on their symbol dependencies, ensuring dependent modules are compiled in the exact order required.
+5. **Clean Array Block Generation**: Formats and prints a topologically sorted, fully configured `DLKM_SOURCES` array block to `stdout` which can be safely copy-pasted directly into `build.env`.
+
+---
+
 ## Flashing & Deployment Guides
 
 KOMI supports packaging in both partition images (`bootimg`) and seamless flashable zip archives (`anykernel3`). 
