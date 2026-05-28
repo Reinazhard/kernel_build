@@ -68,7 +68,9 @@ def scan_directory_configs(dir_path, platforms=None):
     for root, dirs, files in os.walk(dir_path):
         for f in files:
             name_lower = f.lower()
-            is_generic = f in ('Makefile', 'Kbuild', 'Android.mk', 'dependency.mk', 'EnableBazel.mk')
+            is_generic = f in ('Makefile', 'Kbuild', 'dependency.mk', 'EnableBazel.mk')
+            if f == 'Android.mk':
+                continue
             # If the file is platform-specific (.conf or non-generic .mk), only keep if it matches target SoC platforms if specified
             if not is_generic and (f.endswith('.conf') or f.endswith('.mk')):
                 if platforms and not any(p in name_lower for p in platforms):
