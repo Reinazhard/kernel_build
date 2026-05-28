@@ -65,20 +65,14 @@ def scan_directory_configs(dir_path):
     if not os.path.isdir(dir_path):
         return configs
         
-    exclude_platforms = {
-        'bengal', 'holi', 'waipio', 'kalama', 'pineapple', 'kona', 'lito', 
-        'sa8155', 'sa6155', 'sm8150', 'sm6150', 'trinket', 'sdx', 'sdxlemur', 
-        'sdxkova', 'blair', 'msmnile', 'gen4', 'qcs405'
-    }
-    
     for root, dirs, files in os.walk(dir_path):
-        # Skip subdirectories matching other platforms
-        dirs[:] = [d for d in dirs if not any(p in d.lower() for p in exclude_platforms)]
-        
         for f in files:
-            # Skip files matching other platforms
-            if any(p in f.lower() for p in exclude_platforms):
-                continue
+            name_lower = f.lower()
+            is_generic = f in ('Makefile', 'Kbuild', 'Android.mk', 'dependency.mk', 'EnableBazel.mk')
+            # If the file is platform-specific (.conf or non-generic .mk), only keep if it matches target SoC platforms ('sun', 'annibale')
+            if not is_generic and (f.endswith('.conf') or f.endswith('.mk')):
+                if not ('sun' in name_lower or 'annibale' in name_lower):
+                    continue
                 
             if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
                 filepath = os.path.join(root, f)
