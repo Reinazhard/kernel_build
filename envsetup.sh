@@ -29,7 +29,6 @@ fi
 echo "[*] Creating symlinks..."
 ln -sf "$TARGET_DIR/build.sh" "build.sh"
 ln -sf "$TARGET_DIR/build.env" "build.env"
-ln -sf "$TARGET_DIR/build_utils.sh" "build_utils.sh"
 
 # 3. Validate tool availability
 validate_environment() {

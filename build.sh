@@ -55,11 +55,13 @@ else
     exit 1
 fi
 
-# Source build_utils.sh
-if [ -f "$CWD/build_utils.sh" ]; then
-    source "$CWD/build_utils.sh"
+SCRIPT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+# Source build_utils.sh from the repository folder
+if [ -f "$SCRIPT_DIR/build_utils.sh" ]; then
+    source "$SCRIPT_DIR/build_utils.sh"
 else
-    echo "[!] Error: build_utils.sh not found in $CWD"
+    echo "[!] Error: build_utils.sh not found in $SCRIPT_DIR"
     exit 1
 fi
 
