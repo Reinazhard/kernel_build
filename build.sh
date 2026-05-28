@@ -226,11 +226,11 @@ build_oot_modules() {
             fi
 
             local root_var_name="$root_var"
-            local root_val="$src_path"
+            local root_val="${src_path}/"
             # Support ROOT_VAR=relative_override syntax in build.env to override path fallback
             if [[ "$root_var" == *=* ]]; then
                 IFS='=' read -r root_var_name rel_override <<< "$root_var"
-                root_val=$(realpath -m "$src_path/$rel_override")
+                root_val="$(realpath -m "$src_path/$rel_override")/"
             fi
 
             # Surgically extract KBUILD_OPTIONS from Makefile if it exists
