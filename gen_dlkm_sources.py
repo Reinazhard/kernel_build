@@ -163,7 +163,29 @@ def main():
         
     oot_dir = sys.argv[1]
     modules_file = sys.argv[2]
+    
+    # Detect target platforms:
+    # 1. Trailing command-line arguments override everything
     platforms = [p.lower() for p in sys.argv[3:]]
+    if not platforms:
+        # 2. Check and combine environment variables
+        target_env = os.environ.get("TARGET_PLATFORMS", "")
+        if target_env:
+            platforms.extend([p.strip().lower() for p in re.split(r'[,\s]+', target_env) if p.strip()])
+            
+        device_env = os.environ.get("DEVICE_NAME", "")
+        if device_env:
+            platforms.append(device_env.strip().lower())
+            
+        extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS", "")
+        if extra_flags:
+            matches = re.findall(r'\bCONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)\s*=\s*y\b', extra_flags)
+            if matches:
+                platforms.extend([m.lower() for m in matches])
+                
+        # De-duplicate while preserving order
+        seen = set()
+        platforms = [x for x in platforms if not (x in seen or seen.add(x))]
     
     if not os.path.isdir(oot_dir):
         print(f"Error: Directory {oot_dir} not found.")
