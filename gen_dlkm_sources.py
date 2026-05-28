@@ -60,11 +60,67 @@ def parse_makefile_dependencies(filepath):
         pass
     return deps
 
+def scan_directory_configs(dir_path):
+    configs = {}
+    if not os.path.isdir(dir_path):
+        return configs
+    for root, dirs, files in os.walk(dir_path):
+        for f in files:
+            if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
+                filepath = os.path.join(root, f)
+                try:
+                    with open(filepath, 'r', encoding='utf-8', errors='ignore') as file:
+                        content = file.read()
+                        # Join backslash continuation lines
+                        content = content.replace('\\\n', ' ').replace('\\\r\n', ' ')
+                        for line in content.splitlines():
+                            line = line.strip()
+                            if not line or line.startswith('#'):
+                                continue
+                            
+                            # 1. Parse KBUILD_OPTIONS assignments
+                            m_kbuild = re.search(r'\bKBUILD_OPTIONS\s*(?:\?|:=|\+=|=)\s*(.*)', line)
+                            if m_kbuild:
+                                opt_str = m_kbuild.group(1).strip()
+                                for key, val in re.findall(r'\b([a-zA-Z0-9_-]+)=(\S+)', opt_str):
+                                    if '$(' in val or ')' in val:
+                                        continue
+                                    if key == 'KBUILD_EXTRA_SYMBOLS':
+                                        continue
+                                    if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
+                                        continue
+                                    val = val.strip('"\'')
+                                    configs[key] = val
+                                continue
+                            
+                            # 2. Parse direct CONFIG_* or MODNAME assignments
+                            m_direct = re.search(r'^\s*(?:export\s+)?\b(CONFIG_[A-Z0-9_-]+|MODNAME)\s*(?:\?|:=|\+=|=)\s*(\S+)', line)
+                            if m_direct:
+                                key = m_direct.group(1)
+                                val = m_direct.group(2)
+                                if '$(' in val or ')' in val:
+                                    continue
+                                if key == 'KBUILD_EXTRA_SYMBOLS':
+                                    continue
+                                if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
+                                    continue
+                                val = val.strip('"\'')
+                                configs[key] = val
+                except Exception:
+                    pass
+    return configs
+
+
 def get_rollup_path(rel_path, oot_dir):
     parts = rel_path.split('/')
-    if len(parts) > 3:
-        ancestor = '/'.join(parts[:3])
-        ancestor_full = os.path.join(oot_dir, ancestor)
+    start_idx = 0
+    if parts and parts[0] == os.path.basename(oot_dir.rstrip('/')):
+        start_idx = 1
+    
+    real_parts = parts[start_idx:]
+    if len(real_parts) >= 3:
+        ancestor = '/'.join(parts[:start_idx] + real_parts[:3])
+        ancestor_full = os.path.join(os.path.dirname(oot_dir.rstrip('/')), ancestor)
         if os.path.isdir(ancestor_full):
             if any(os.path.isfile(os.path.join(ancestor_full, f)) for f in ('Makefile', 'Kbuild')):
                 return ancestor
@@ -233,7 +289,12 @@ def main():
     print("DLKM_SOURCES=(")
     for path in sorted_found_paths:
         root_var = path_to_root_var[path]
-        print(f'    "{path}:{root_var}"')
+        configs = scan_directory_configs(os.path.join(os.path.dirname(oot_dir), path))
+        config_opts = " ".join(f"{k}={v}" for k, v in sorted(configs.items()))
+        if config_opts:
+            print(f'    "{path}:{root_var}:{config_opts}"')
+        else:
+            print(f'    "{path}:{root_var}"')
     print(")")
     
     # Print not found modules at the bottom
