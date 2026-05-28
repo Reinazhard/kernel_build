@@ -498,6 +498,11 @@ assemble_images() {
         done
     fi
 
+    if [ "$FLASH_METHOD" = "anykernel3" ] || [ "$FLASH_METHOD" = "AnyKernel3" ]; then
+        stage_anykernel
+        return 0
+    fi
+
     # --- Boot / Vendor Boot / Init Boot image assembly ---
     local KERNEL_IMAGE
     if [ -n "$KERNEL_BINARY_PATH" ] && [ -f "$KERNEL_BINARY_PATH" ]; then
@@ -635,10 +640,6 @@ assemble_images() {
                 echo "  [!] Warning: BUILD_INIT_BOOT_IMG=1 but GKI_RAMDISK_PREBUILT_BINARY not found."
             fi
         fi
-    fi
-
-    if [ "$FLASH_METHOD" == "anykernel3" ]; then
-        stage_anykernel
     fi
 }
 
