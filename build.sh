@@ -550,6 +550,12 @@ assemble_images() {
             done
             export VENDOR_BOOTCONFIG_FILE="$BC_IMG"
             unset VENDOR_BOOTCONFIG
+        elif [ -n "$VENDOR_BOOTCONFIG_FILE" ]; then
+            export VENDOR_BOOTCONFIG_FILE
+            unset VENDOR_BOOTCONFIG
+        elif [ -n "$VENDOR_BOOTCONFIG" ]; then
+            export VENDOR_BOOTCONFIG
+            export VENDOR_BOOTCONFIG_FILE=""
         else
             export VENDOR_BOOTCONFIG_FILE=""
             unset VENDOR_BOOTCONFIG
