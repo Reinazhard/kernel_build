@@ -49,7 +49,9 @@ fi
 
 if [ -f "$ENV_FILE" ]; then
     echo "[*] Sourcing environment from $ENV_FILE"
+    set -a
     source "$ENV_FILE"
+    set +a
 else
     echo "[!] Error: Configuration file $ENV_FILE not found."
     exit 1
@@ -372,13 +374,25 @@ build_vendor_boot_modules() {
     # $MODULES_RECOVERY_LIST specifies what loads in recovery.
     create_modules_staging "${VENDOR_BOOT_MODULES_LIST}" "$MODULES_STAGING_DIR" \
         "$VENDOR_BOOT_STAGING_DIR" "${VENDOR_BOOT_MODULES_BLOCKLIST}" "${MODULES_RECOVERY_LIST}" "" "" ""
+
+    # Deduplication copy: copy the generated load list to DIST_DIR/modules.load
+    local vendor_boot_modules_root_dir=$(echo "$VENDOR_BOOT_STAGING_DIR"/lib/modules/*)
+    if [ -d "$vendor_boot_modules_root_dir" ] && [ -f "$vendor_boot_modules_root_dir/modules.load" ]; then
+        echo "  [+] Copying vendor_boot modules.load to $DIST_DIR/modules.load for DLKM deduplication..."
+        mkdir -p "$DIST_DIR"
+        cp "$vendor_boot_modules_root_dir/modules.load" "$DIST_DIR/modules.load"
+    elif [ -f "$VENDOR_BOOT_MODULES_LIST" ]; then
+        echo "  [+] Copying $VENDOR_BOOT_MODULES_LIST to $DIST_DIR/modules.load for DLKM deduplication..."
+        mkdir -p "$DIST_DIR"
+        cp "$VENDOR_BOOT_MODULES_LIST" "$DIST_DIR/modules.load"
+    fi
 }
 
 # --- Phase 4: Image Assembly ---
 sign_image() {
     local image_path="$1"
     local partition_name="$2"
-    if [ "$AVB_SIGN_BOOT_IMG" -eq 1 ]; then
+    if [ "$AVB_SIGN_BOOT_IMG" = "1" ] || [ "$AVB_SIGN_BOOT_IMG" = "true" ] || [ "$AVB_SIGN_BOOT_IMG" = "yes" ]; then
         echo "  [+] Signing $partition_name..."
         avbtool add_hash_footer \
             --partition_name "$partition_name" \
@@ -484,12 +498,7 @@ assemble_images() {
         done
     fi
 
-    if [ "$FLASH_METHOD" == "anykernel3" ]; then
-        stage_anykernel
-        return 0
-    fi
-
-    # --- Traditional boot image assembly ---
+    # --- Boot / Vendor Boot / Init Boot image assembly ---
     local KERNEL_IMAGE
     if [ -n "$KERNEL_BINARY_PATH" ] && [ -f "$KERNEL_BINARY_PATH" ]; then
         KERNEL_IMAGE="$KERNEL_BINARY_PATH"
@@ -497,88 +506,121 @@ assemble_images() {
         KERNEL_IMAGE="$OUT_DIR/arch/$ARCH/boot/${KERNEL_IMAGE_NAME:-Image}"
     fi
 
-    # 1. boot.img
     if [ -f "$KERNEL_IMAGE" ]; then
-        echo "  [+] Packaging boot.img..."
-        local BOOT_ARGS=()
-        BOOT_ARGS+=("--kernel" "$KERNEL_IMAGE")
-        BOOT_ARGS+=("--header_version" "$BOOT_HEADER_VERSION")
-        BOOT_ARGS+=("--cmdline" "${KERNEL_CMDLINE}")
-        BOOT_ARGS+=("--output" "$DIST_DIR/boot.img")
+        # Set up environment for AOSP build_boot_images
+        export MKBOOTIMG_PATH="$TOOLS_DIR/mkbootimg"
+        export BOOT_IMAGE_HEADER_VERSION="$BOOT_HEADER_VERSION"
+        export KERNEL_BINARY_PATH="$KERNEL_IMAGE"
+        export KERNEL_BINARY=""  # build_boot_images prefers KERNEL_BINARY_PATH if not empty
+        export DTB_IMAGE="$dtb_img"
+        export BUILD_BOOT_IMG=1
 
-        # Offsets
-        [ -n "$BASE_ADDRESS" ] && BOOT_ARGS+=("--base" "$BASE_ADDRESS")
-        [ -n "$PAGE_SIZE" ]    && BOOT_ARGS+=("--pagesize" "$PAGE_SIZE")
-        [ -n "$KERNEL_OFFSET" ] && BOOT_ARGS+=("--kernel_offset" "$KERNEL_OFFSET")
-        [ -n "$RAMDISK_OFFSET" ] && BOOT_ARGS+=("--ramdisk_offset" "$RAMDISK_OFFSET")
-        [ -n "$TAGS_OFFSET" ] && BOOT_ARGS+=("--tags_offset" "$TAGS_OFFSET")
-        [ -n "$DTB_OFFSET" ] && BOOT_ARGS+=("--dtb_offset" "$DTB_OFFSET")
+        # Staging dir for mkbootimg
+        export MKBOOTIMG_STAGING_DIR="$OUT_DIR/mkbootimg_staging"
+        rm -rf "$MKBOOTIMG_STAGING_DIR"
 
-        # GKI Ramdisk
-        if [ -n "$GKI_RAMDISK_PREBUILT_BINARY" ] && [ -f "$GKI_RAMDISK_PREBUILT_BINARY" ]; then
-            echo "  [+] Using GKI prebuilt ramdisk..."
-            BOOT_ARGS+=("--ramdisk" "$GKI_RAMDISK_PREBUILT_BINARY")
+        # Setup ramdisk compression
+        if [ -z "$RAMDISK_COMPRESS" ]; then
+            if which lz4 >/dev/null 2>&1; then
+                export RAMDISK_COMPRESS="lz4 -c -l"
+                export RAMDISK_EXT="lz4"
+            else
+                export RAMDISK_COMPRESS="gzip -c -f"
+                export RAMDISK_EXT="gz"
+            fi
         fi
-
-        # Extra Args
-        [ -n "$MKBOOTIMG_EXTRA_ARGS" ] && BOOT_ARGS+=($MKBOOTIMG_EXTRA_ARGS)
-
-        mkbootimg "${BOOT_ARGS[@]}"
-        sign_image "$DIST_DIR/boot.img" "boot"
-    fi
-
-    # 3. vendor_boot.img
-    if [ "$found_dtbs" -gt 0 ]; then
-        echo "  [+] Building vendor_boot.img..."
-        
-        local V_BOOT_ARGS=()
-        V_BOOT_ARGS+=("--header_version" "$BOOT_HEADER_VERSION")
-        V_BOOT_ARGS+=("--vendor_boot" "$DIST_DIR/vendor_boot.img")
-        V_BOOT_ARGS+=("--vendor_cmdline" "${KERNEL_VENDOR_CMDLINE}")
-
-        # Offsets
-        [ -n "$BASE_ADDRESS" ] && V_BOOT_ARGS+=("--base" "$BASE_ADDRESS")
-        [ -n "$PAGE_SIZE" ]    && V_BOOT_ARGS+=("--pagesize" "$PAGE_SIZE")
-        [ -n "$KERNEL_OFFSET" ] && V_BOOT_ARGS+=("--kernel_offset" "$KERNEL_OFFSET")
-        [ -n "$RAMDISK_OFFSET" ] && V_BOOT_ARGS+=("--ramdisk_offset" "$RAMDISK_OFFSET")
-        [ -n "$TAGS_OFFSET" ] && V_BOOT_ARGS+=("--tags_offset" "$TAGS_OFFSET")
-        [ -n "$DTB_OFFSET" ] && V_BOOT_ARGS+=("--dtb_offset" "$DTB_OFFSET")
-
-        # Extra Args
-        [ -n "$MKBOOTIMG_EXTRA_ARGS" ] && V_BOOT_ARGS+=($MKBOOTIMG_EXTRA_ARGS)
 
         # Stage ramdisk modules if list is provided
         if [ -n "$VENDOR_BOOT_MODULES_LIST" ]; then
             build_vendor_boot_modules
-            local V_RAMDISK="$OUT_DIR/vendor_ramdisk.cpio.gz"
-            echo "  [+] Creating vendor_ramdisk.cpio.gz..."
-            mkbootfs "$STAGING_DIR/vendor_boot" | gzip > "$V_RAMDISK"
-            V_BOOT_ARGS+=("--vendor_ramdisk" "$V_RAMDISK")
+            export BUILD_INITRAMFS=1
+            export INITRAMFS_STAGING_DIR="$STAGING_DIR/vendor_boot"
+        else
+            export BUILD_INITRAMFS=0
+            export INITRAMFS_STAGING_DIR=""
         fi
 
         # Handle Bootconfig
         if [ "${#BOARD_BOOTCONFIG[@]}" -gt 0 ]; then
-            local BC_IMG="$OUT_DIR/vendor-bootconfig.img"
-            echo "  [+] Creating vendor-bootconfig.img..."
-            rm -f "$BC_IMG"
-            for param in "${BOARD_BOOTCONFIG[@]}"; do
-                echo "$param" >> "$BC_IMG"
-            done
-            
-            # Ensure "bootconfig" is in the vendor_cmdline
-            if [[ ! "${KERNEL_VENDOR_CMDLINE}" == *"bootconfig"* ]]; then
-                for i in "${!V_BOOT_ARGS[@]}"; do
-                    if [[ "${V_BOOT_ARGS[i]}" == "--vendor_cmdline" ]]; then
-                        V_BOOT_ARGS[i+1]="${V_BOOT_ARGS[i+1]} bootconfig"
-                    fi
-                done
-            fi
-            V_BOOT_ARGS+=("--vendor_bootconfig" "$BC_IMG")
+            export VENDOR_BOOTCONFIG="${BOARD_BOOTCONFIG[*]}"
+        else
+            export VENDOR_BOOTCONFIG=""
         fi
 
-        V_BOOT_ARGS+=("--dtb" "$dtb_img")
-        mkbootimg "${V_BOOT_ARGS[@]}"
-        sign_image "$DIST_DIR/vendor_boot.img" "vendor_boot"
+        # Handle AVB Signing setup
+        if [ "$AVB_SIGN_BOOT_IMG" = "1" ] || [ "$AVB_SIGN_BOOT_IMG" = "true" ] || [ "$AVB_SIGN_BOOT_IMG" = "yes" ]; then
+            export AVB_SIGN_BOOT_IMG="1"
+            export AVB_BOOT_PARTITION_SIZE
+            export AVB_BOOT_KEY
+            export AVB_BOOT_ALGORITHM
+        else
+            unset AVB_SIGN_BOOT_IMG
+        fi
+
+        # Handle init_boot.img partition logic
+        local GKI_RAMDISK_PREBUILT_BINARY_VAL="$GKI_RAMDISK_PREBUILT_BINARY"
+        if [ "$BUILD_INIT_BOOT_IMG" = "1" ] || [ "$BUILD_INIT_BOOT_IMG" = "true" ] || [ "$BUILD_INIT_BOOT_IMG" = "yes" ]; then
+            # For init_boot.img, the generic ramdisk is separated from boot.img.
+            # We unset GKI_RAMDISK_PREBUILT_BINARY so boot.img has no ramdisk.
+            export GKI_RAMDISK_PREBUILT_BINARY=""
+        else
+            export GKI_RAMDISK_PREBUILT_BINARY="$GKI_RAMDISK_PREBUILT_BINARY_VAL"
+        fi
+
+        # Run AOSP build_boot_images
+        build_boot_images
+
+        # Sign vendor_boot.img if needed (build_boot_images only signs boot.img)
+        if [ -f "$DIST_DIR/vendor_boot.img" ] && [ -n "$AVB_SIGN_BOOT_IMG" ]; then
+            local AVB_VENDOR_BOOT_PARTITION_SIZE="${AVB_VENDOR_BOOT_PARTITION_SIZE:-$AVB_BOOT_PARTITION_SIZE}"
+            if [ -n "$AVB_VENDOR_BOOT_PARTITION_SIZE" ] && [ -n "$AVB_BOOT_KEY" ] && [ -n "$AVB_BOOT_ALGORITHM" ]; then
+                echo "  [+] Signing vendor_boot.img..."
+                avbtool add_hash_footer \
+                    --partition_name "vendor_boot" \
+                    --partition_size "$AVB_VENDOR_BOOT_PARTITION_SIZE" \
+                    --image "$DIST_DIR/vendor_boot.img" \
+                    --algorithm "$AVB_BOOT_ALGORITHM" \
+                    --key "$AVB_BOOT_KEY"
+            fi
+        fi
+
+        # Package init_boot.img if required
+        if [ "$BUILD_INIT_BOOT_IMG" = "1" ] || [ "$BUILD_INIT_BOOT_IMG" = "true" ] || [ "$BUILD_INIT_BOOT_IMG" = "yes" ]; then
+            if [ -f "$GKI_RAMDISK_PREBUILT_BINARY_VAL" ]; then
+                echo "  [+] Packaging init_boot.img using $GKI_RAMDISK_PREBUILT_BINARY_VAL..."
+                local INIT_BOOT_ARGS=()
+                INIT_BOOT_ARGS+=("--header_version" "$BOOT_HEADER_VERSION")
+                INIT_BOOT_ARGS+=("--ramdisk" "$GKI_RAMDISK_PREBUILT_BINARY_VAL")
+                INIT_BOOT_ARGS+=("--output" "$DIST_DIR/init_boot.img")
+                [ -n "$BASE_ADDRESS" ] && INIT_BOOT_ARGS+=("--base" "$BASE_ADDRESS")
+                [ -n "$PAGE_SIZE" ]    && INIT_BOOT_ARGS+=("--pagesize" "$PAGE_SIZE")
+                [ -n "$RAMDISK_OFFSET" ] && INIT_BOOT_ARGS+=("--ramdisk_offset" "$RAMDISK_OFFSET")
+                [ -n "$TAGS_OFFSET" ] && INIT_BOOT_ARGS+=("--tags_offset" "$TAGS_OFFSET")
+                [ -n "$MKBOOTIMG_EXTRA_ARGS" ] && INIT_BOOT_ARGS+=($MKBOOTIMG_EXTRA_ARGS)
+                
+                mkbootimg "${INIT_BOOT_ARGS[@]}"
+                
+                # Sign init_boot.img if signing is enabled
+                if [ -n "$AVB_SIGN_BOOT_IMG" ]; then
+                    local AVB_INIT_BOOT_PARTITION_SIZE="${AVB_INIT_BOOT_PARTITION_SIZE:-$AVB_BOOT_PARTITION_SIZE}"
+                    if [ -n "$AVB_INIT_BOOT_PARTITION_SIZE" ] && [ -n "$AVB_BOOT_KEY" ] && [ -n "$AVB_BOOT_ALGORITHM" ]; then
+                        echo "  [+] Signing init_boot.img..."
+                        avbtool add_hash_footer \
+                            --partition_name "init_boot" \
+                            --partition_size "$AVB_INIT_BOOT_PARTITION_SIZE" \
+                            --image "$DIST_DIR/init_boot.img" \
+                            --algorithm "$AVB_BOOT_ALGORITHM" \
+                            --key "$AVB_BOOT_KEY"
+                    fi
+                fi
+            else
+                echo "  [!] Warning: BUILD_INIT_BOOT_IMG=1 but GKI_RAMDISK_PREBUILT_BINARY not found."
+            fi
+        fi
+    fi
+
+    if [ "$FLASH_METHOD" == "anykernel3" ]; then
+        stage_anykernel
     fi
 }
 
