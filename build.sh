@@ -242,7 +242,7 @@ build_oot_modules() {
 KERNEL_SRC := $CWD
 KERNEL_ROOT := $CWD
 M := $rel_src_path
-$root_var := $root_val
+override $root_var := $root_val
 include $src_path/Makefile
 print_opts:
 	@echo \$(KBUILD_OPTIONS)
@@ -294,13 +294,13 @@ EOF
             make -C "$CWD" O="$OUT_DIR" M="$rel_src_path" \
                  KERNEL_SRC="$CWD" \
                  KERNEL_ROOT="$CWD" \
-                 "$root_var"="$root_val" \
                  ARCH="$ARCH" $TOOLCHAIN_ARGS \
                  KCFLAGS="$KCFLAGS" \
                  $EXTRA_KBUILD_FLAGS \
                  $makefile_opts \
                  "$extra_symbols_arg" \
                  $extra_kbuild_opts \
+                 "$root_var"="$root_val" \
                  -j"$JOBS" modules
 
             # Track symvers for symbol propagation
