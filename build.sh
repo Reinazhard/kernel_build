@@ -225,11 +225,12 @@ build_oot_modules() {
                 root_var=$(echo "$mod_name" | tr '-' '_' | tr '[:lower:]' '[:upper:]')_ROOT
             fi
 
+            local root_var_name="$root_var"
             local root_val="$src_path"
-            # Platform-specific root path adjustments should ideally be in build.env
-            # but we keep this logic for compatibility with existing techpack structures
-            if [[ "$root_var" == MSM_*_ROOT ]] || [[ "$root_var" == SYNC_FENCE_ROOT ]] || [[ "$root_var" == VIDEO_ROOT ]] || [[ "$root_var" == WLAN_PLATFORM_ROOT ]]; then
-                root_val="$src_path/../"
+            # Support ROOT_VAR=relative_override syntax in build.env to override path fallback
+            if [[ "$root_var" == *=* ]]; then
+                IFS='=' read -r root_var_name rel_override <<< "$root_var"
+                root_val=$(realpath -m "$src_path/$rel_override")
             fi
 
             # Surgically extract KBUILD_OPTIONS from Makefile if it exists
@@ -242,7 +243,7 @@ build_oot_modules() {
 KERNEL_SRC := $CWD
 KERNEL_ROOT := $CWD
 M := $rel_src_path
-override $root_var := $root_val
+override $root_var_name := $root_val
 include $src_path/Makefile
 print_opts:
 	@echo \$(KBUILD_OPTIONS)
@@ -300,7 +301,7 @@ EOF
                  $makefile_opts \
                  "$extra_symbols_arg" \
                  $extra_kbuild_opts \
-                 "$root_var"="$root_val" \
+                 "$root_var_name"="$root_val" \
                  -j"$JOBS" modules
 
             # Track symvers for symbol propagation
