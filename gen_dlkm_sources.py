@@ -60,7 +60,7 @@ def parse_makefile_dependencies(filepath):
         pass
     return deps
 
-def scan_directory_configs(dir_path):
+def scan_directory_configs(dir_path, platforms=None):
     configs = {}
     if not os.path.isdir(dir_path):
         return configs
@@ -69,9 +69,9 @@ def scan_directory_configs(dir_path):
         for f in files:
             name_lower = f.lower()
             is_generic = f in ('Makefile', 'Kbuild', 'Android.mk', 'dependency.mk', 'EnableBazel.mk')
-            # If the file is platform-specific (.conf or non-generic .mk), only keep if it matches target SoC platforms ('sun', 'annibale')
+            # If the file is platform-specific (.conf or non-generic .mk), only keep if it matches target SoC platforms if specified
             if not is_generic and (f.endswith('.conf') or f.endswith('.mk')):
-                if not ('sun' in name_lower or 'annibale' in name_lower):
+                if platforms and not any(p in name_lower for p in platforms):
                     continue
                 
             if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
@@ -158,11 +158,12 @@ def topological_sort(nodes, edges):
 
 def main():
     if len(sys.argv) < 3:
-        print("Usage: python3 gen_dlkm_sources.py <oot_modules_dir> <modules_list_file>")
+        print("Usage: python3 gen_dlkm_sources.py <oot_modules_dir> <modules_list_file> [platform1 platform2 ...]")
         sys.exit(1)
         
     oot_dir = sys.argv[1]
     modules_file = sys.argv[2]
+    platforms = [p.lower() for p in sys.argv[3:]]
     
     if not os.path.isdir(oot_dir):
         print(f"Error: Directory {oot_dir} not found.")
@@ -297,7 +298,7 @@ def main():
     print("DLKM_SOURCES=(")
     for path in sorted_found_paths:
         root_var = path_to_root_var[path]
-        configs = scan_directory_configs(os.path.join(os.path.dirname(oot_dir), path))
+        configs = scan_directory_configs(os.path.join(os.path.dirname(oot_dir), path), platforms)
         config_opts = " ".join(f"{k}={v}" for k, v in sorted(configs.items()))
         if config_opts:
             print(f'    "{path}:{root_var}:{config_opts}"')
