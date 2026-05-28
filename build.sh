@@ -542,9 +542,17 @@ assemble_images() {
 
         # Handle Bootconfig
         if [ "${#BOARD_BOOTCONFIG[@]}" -gt 0 ]; then
-            export VENDOR_BOOTCONFIG="${BOARD_BOOTCONFIG[*]}"
+            local BC_IMG="$OUT_DIR/vendor-bootconfig.img"
+            echo "  [+] Creating vendor-bootconfig.img..."
+            rm -f "$BC_IMG"
+            for param in "${BOARD_BOOTCONFIG[@]}"; do
+                echo "$param" >> "$BC_IMG"
+            done
+            export VENDOR_BOOTCONFIG_FILE="$BC_IMG"
+            unset VENDOR_BOOTCONFIG
         else
-            export VENDOR_BOOTCONFIG=""
+            export VENDOR_BOOTCONFIG_FILE=""
+            unset VENDOR_BOOTCONFIG
         fi
 
         # Handle AVB Signing setup
@@ -568,6 +576,10 @@ assemble_images() {
         fi
 
         # Run AOSP build_boot_images
+        echo "  [+] Packaging boot.img..."
+        if [ -z "$SKIP_VENDOR_BOOT" ] && [ "$BOOT_HEADER_VERSION" -ge "3" ]; then
+            echo "  [+] Packaging vendor_boot.img..."
+        fi
         build_boot_images
 
         # Sign vendor_boot.img if needed (build_boot_images only signs boot.img)
