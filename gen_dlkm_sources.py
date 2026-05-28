@@ -23,16 +23,24 @@ def parse_makefile_targets(filepath):
     try:
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
+                line_lower = line.lower()
+                # Skip ccflags/cflags/cppflags lines to avoid matching preprocessor variables
+                if any(x in line_lower for x in ('ccflags', 'cflags', 'cppflags')):
+                    continue
                 line = line.strip()
-                # Find obj-m += name.o
-                m_obj = re.search(r'obj-m\s*\+?=\s*([a-zA-Z0-9_-]+)\.o', line)
+                # Find obj-m += name.o, obj-y += name.o, or obj-$(CONFIG_...) += name.o
+                m_obj = re.search(r'\bobj-[a-zA-Z0-9_$()_-]+\s*\+?=\s*([a-zA-Z0-9_-]+)\.o', line)
                 if m_obj:
                     targets.append(m_obj.group(1))
                 
-                # Find ROOT or PATH variables: VARIABLE_ROOT ?= ... or VARIABLE_ROOT = ...
-                m_root = re.search(r'\b([A-Z0-9_-]+_(?:ROOT|PATH))\s*(?:\?|=)', line)
+                # Find ROOT, PATH, or DIR variables: VARIABLE_ROOT ?= ... or VARIABLE_ROOT = ...
+                # Supports assignments anywhere on the line, e.g. within KBUILD_OPTIONS
+                # Avoids matching C preprocessor definitions like -DVAR_ROOT=
+                m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?|:=|\+=|=)', line)
                 if m_root:
-                    root_var = m_root.group(1)
+                    candidate = m_root.group(1)
+                    if candidate != "KERNEL_ROOT":
+                        root_var = candidate
     except Exception:
         pass
     return targets, root_var
@@ -43,14 +51,24 @@ def parse_makefile_dependencies(filepath):
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
             for line in f:
                 line = line.strip()
-                # Find KBUILD_EXTRA_SYMBOLS=.../<dep_folder>/Module.symvers
-                matches = re.findall(r'KBUILD_EXTRA_SYMBOLS\s*\+?=\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', line)
+                # Find KBUILD_EXTRA_SYMBOLS=.../<dep_folder>/Module.symvers anywhere in the line
+                matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', line)
                 for m in matches:
                     if m not in deps:
                         deps.append(m)
     except Exception:
         pass
     return deps
+
+def get_rollup_path(rel_path, oot_dir):
+    parts = rel_path.split('/')
+    if len(parts) > 3:
+        ancestor = '/'.join(parts[:3])
+        ancestor_full = os.path.join(oot_dir, ancestor)
+        if os.path.isdir(ancestor_full):
+            if any(os.path.isfile(os.path.join(ancestor_full, f)) for f in ('Makefile', 'Kbuild')):
+                return ancestor
+    return rel_path
 
 def topological_sort(nodes, edges):
     visited = {}
@@ -109,22 +127,25 @@ def main():
     mapping = {}
     # We map: source_subdir -> list of dependency folder suffixes (e.g. 'mmrm-driver')
     path_dependencies = {}
+    scanned_path_to_root_var = {}
     
     for root, dirs, files in os.walk(oot_dir):
-        # Check if there is a Makefile or Kbuild
-        makefile = None
-        for f in files:
-            if f in ('Makefile', 'Kbuild'):
-                makefile = os.path.join(root, f)
-                break
-                
         targets = []
         root_var = None
         deps = []
         
-        if makefile:
-            targets, root_var = parse_makefile_targets(makefile)
-            deps = parse_makefile_dependencies(makefile)
+        # Parse all Makefiles/Kbuilds in this directory
+        for f in files:
+            if f in ('Makefile', 'Kbuild'):
+                makefile_path = os.path.join(root, f)
+                t, rv = parse_makefile_targets(makefile_path)
+                targets.extend(t)
+                if rv and not root_var:
+                    root_var = rv
+                d = parse_makefile_dependencies(makefile_path)
+                for dep in d:
+                    if dep not in deps:
+                        deps.append(dep)
             
         # Also parse bzl files in the same directory for rule/macro target names
         for f in files:
@@ -156,6 +177,7 @@ def main():
                         cur_root_var = ""
                         
                 mapping[t_clean] = (rel_path, cur_root_var)
+            scanned_path_to_root_var[rel_path] = cur_root_var
                 
     # Identify wanted resolved paths
     found_paths = set()
@@ -175,6 +197,11 @@ def main():
                     break
         
         if path:
+            rolled_path = get_rollup_path(path, oot_dir)
+            if rolled_path != path:
+                path = rolled_path
+                root_var = scanned_path_to_root_var.get(rolled_path, root_var)
+                
             found_paths.add(path)
             path_to_root_var[path] = root_var
         else:
@@ -184,11 +211,18 @@ def main():
     edges = {}
     for path in found_paths:
         edges[path] = []
-        deps = path_dependencies.get(path, [])
-        for dep in deps:
-            # Search for another path in found_paths that ends with this dependency suffix
+        # Accumulate dependencies for this path and any subfolders rolled into it
+        accumulated_deps = []
+        for sub_path, sub_deps in path_dependencies.items():
+            if sub_path == path or get_rollup_path(sub_path, oot_dir) == path:
+                for dep in sub_deps:
+                    if dep not in accumulated_deps:
+                        accumulated_deps.append(dep)
+                        
+        for dep in accumulated_deps:
+            # Search for another path in found_paths where dep appears as a path component
             for other_path in found_paths:
-                if other_path != path and (other_path.endswith('/' + dep) or other_path == dep):
+                if other_path != path and dep in other_path.split('/'):
                     edges[path].append(other_path)
                     
     # Sort paths topologically based on build dependencies
