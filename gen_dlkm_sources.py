@@ -274,9 +274,10 @@ def main():
                 bzl_targets = parse_bzl_targets(os.path.join(root, f))
                 targets.extend(bzl_targets)
                 
-        if targets:
+        if targets or deps:
             rel_path = os.path.relpath(root, os.path.dirname(oot_dir))
             path_dependencies[rel_path] = deps
+        if targets:
             for t in targets:
                 t_clean = t.replace('-', '_')
                 # If we don't have a root_var, try to search up the directory tree or use directory name
