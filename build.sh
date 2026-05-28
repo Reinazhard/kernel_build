@@ -214,7 +214,7 @@ build_oot_modules() {
     export MAKEFLAGS="O=$OUT_DIR $MAKEFLAGS"
 
     for entry in "${DLKM_SOURCES[@]}"; do
-        IFS=':' read -r rel_src_path root_var <<< "$entry"
+        IFS=':' read -r rel_src_path root_var extra_kbuild_opts <<< "$entry"
         local src_path="$CWD/$rel_src_path"
         
         if [ -d "$src_path" ]; then
@@ -300,6 +300,7 @@ EOF
                  $EXTRA_KBUILD_FLAGS \
                  $makefile_opts \
                  "$extra_symbols_arg" \
+                 $extra_kbuild_opts \
                  -j"$JOBS" modules
 
             # Track symvers for symbol propagation
