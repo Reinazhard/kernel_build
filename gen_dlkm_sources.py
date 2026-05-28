@@ -37,6 +37,43 @@ def parse_makefile_targets(filepath):
         pass
     return targets, root_var
 
+def parse_makefile_dependencies(filepath):
+    deps = []
+    try:
+        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                line = line.strip()
+                # Find KBUILD_EXTRA_SYMBOLS=.../<dep_folder>/Module.symvers
+                matches = re.findall(r'KBUILD_EXTRA_SYMBOLS\s*\+?=\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', line)
+                for m in matches:
+                    if m not in deps:
+                        deps.append(m)
+    except Exception:
+        pass
+    return deps
+
+def topological_sort(nodes, edges):
+    visited = {}
+    result = []
+    
+    def dfs(node):
+        if visited.get(node) == 'visiting':
+            return
+        if visited.get(node) == 'visited':
+            return
+            
+        visited[node] = 'visiting'
+        for dep in edges.get(node, []):
+            if dep in nodes:
+                dfs(dep)
+        visited[node] = 'visited'
+        result.append(node)
+        
+    for node in sorted(nodes):
+        if node not in visited:
+            dfs(node)
+    return result
+
 def main():
     if len(sys.argv) < 3:
         print("Usage: python3 gen_dlkm_sources.py <oot_modules_dir> <modules_list_file>")
@@ -70,6 +107,8 @@ def main():
     # Scan the OOT directory
     # We map: target_name -> (source_subdir, root_variable)
     mapping = {}
+    # We map: source_subdir -> list of dependency folder suffixes (e.g. 'mmrm-driver')
+    path_dependencies = {}
     
     for root, dirs, files in os.walk(oot_dir):
         # Check if there is a Makefile or Kbuild
@@ -81,9 +120,11 @@ def main():
                 
         targets = []
         root_var = None
+        deps = []
         
         if makefile:
             targets, root_var = parse_makefile_targets(makefile)
+            deps = parse_makefile_dependencies(makefile)
             
         # Also parse bzl files in the same directory for rule/macro target names
         for f in files:
@@ -93,6 +134,7 @@ def main():
                 
         if targets:
             rel_path = os.path.relpath(root, os.path.dirname(oot_dir))
+            path_dependencies[rel_path] = deps
             for t in targets:
                 t_clean = t.replace('-', '_')
                 # If we don't have a root_var, try to search up the directory tree or use directory name
@@ -115,32 +157,56 @@ def main():
                         
                 mapping[t_clean] = (rel_path, cur_root_var)
                 
+    # Identify wanted resolved paths
+    found_paths = set()
+    path_to_root_var = {}
+    not_found_modules = set()
+    
+    for mod in wanted_modules:
+        path = None
+        root_var = None
+        if mod in mapping:
+            path, root_var = mapping[mod]
+        else:
+            # Try partial matching or fallback
+            for target_name, (p, rv) in mapping.items():
+                if mod in target_name or target_name in mod:
+                    path, root_var = p, rv
+                    break
+        
+        if path:
+            found_paths.add(path)
+            path_to_root_var[path] = root_var
+        else:
+            not_found_modules.add(mod)
+            
+    # Resolve topological dependency edges between found paths
+    edges = {}
+    for path in found_paths:
+        edges[path] = []
+        deps = path_dependencies.get(path, [])
+        for dep in deps:
+            # Search for another path in found_paths that ends with this dependency suffix
+            for other_path in found_paths:
+                if other_path != path and (other_path.endswith('/' + dep) or other_path == dep):
+                    edges[path].append(other_path)
+                    
+    # Sort paths topologically based on build dependencies
+    sorted_found_paths = topological_sort(found_paths, edges)
+    
     # Generate DLKM_SOURCES
     print("\n# --- Automatically Generated DLKM_SOURCES ---")
     print("DLKM_SOURCES=(")
-    
-    seen_paths = set()
-    for mod in sorted(wanted_modules):
-        if mod in mapping:
-            path, root_var = mapping[mod]
-            # De-duplicate paths so we don't build the same directory multiple times
-            if path not in seen_paths:
-                print(f'    "{path}:{root_var}"')
-                seen_paths.add(path)
-        else:
-            # Try partial matching or fallback
-            matched = False
-            for target_name, (path, root_var) in mapping.items():
-                if mod in target_name or target_name in mod:
-                    if path not in seen_paths:
-                        print(f'    "{path}:{root_var}"  # matched via {target_name}')
-                        seen_paths.add(path)
-                    matched = True
-                    break
-            if not matched:
-                print(f'    # "{mod}" not found in OOT source scan')
-                
+    for path in sorted_found_paths:
+        root_var = path_to_root_var[path]
+        print(f'    "{path}:{root_var}"')
     print(")")
+    
+    # Print not found modules at the bottom
+    if not_found_modules:
+        print("\n# --- Modules Not Found in OOT Source Scan (In-Tree / GKI) ---")
+        for mod in sorted(not_found_modules):
+            print(f'# "{mod}.ko" not found in OOT source scan')
 
 if __name__ == '__main__':
     main()
