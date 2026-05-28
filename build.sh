@@ -77,6 +77,11 @@ SYSTEM_DLKM_STAGING_DIR="$STAGING_DIR/system_dlkm"
 TOOLS_DIR="${AOSP_TOOLS_DIR:-$CWD/build-tools/linux_musl-x86/bin}"
 JOBS=${JOBS:-$(nproc)}
 ARCH="${ARCH:-arm64}"
+BOOT_HEADER_VERSION="${BOOT_HEADER_VERSION:-3}"
+BUILD_INIT_BOOT_IMG="${BUILD_INIT_BOOT_IMG:-0}"
+FLASH_METHOD="${FLASH_METHOD:-anykernel3}"
+AK3_DIR="${AK3_DIR:-$CWD/AnyKernel3}"
+AK3_ZIP_NAME="${AK3_ZIP_NAME:-KOMI-Kernel-${DEVICE_NAME:-device}.zip}"
 
 # --- Toolchain Configuration ---
 LLVM="${LLVM:-1}"
