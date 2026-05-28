@@ -47,12 +47,37 @@ def parse_makefile_targets(filepath):
 
 def parse_makefile_dependencies(filepath):
     deps = []
+    variables = {}
     try:
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
+            lines = f.read().splitlines()
+            
+            # 1. Parse variable assignments
+            for line in lines:
                 line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                # Match: VAR = value or VAR := value or VAR += value
+                m_var = re.match(r'^\s*([A-Za-z0-9_-]+)\s*(?:\?|:=|\+=|=)\s*(.*)', line)
+                if m_var:
+                    name = m_var.group(1).strip()
+                    val = m_var.group(2).strip()
+                    variables[name] = val
+                    
+            # 2. Parse dependencies with variable substitution
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                
+                # Perform variable substitution: $(VAR) -> value
+                substituted_line = line
+                for var_ref in re.findall(r'\$\(([A-Za-z0-9_-]+)\)', substituted_line):
+                    if var_ref in variables:
+                        substituted_line = substituted_line.replace(f"$({var_ref})", variables[var_ref])
+                        
                 # Find KBUILD_EXTRA_SYMBOLS=.../<dep_folder>/Module.symvers anywhere in the line
-                matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', line)
+                matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', substituted_line)
                 for m in matches:
                     if m not in deps:
                         deps.append(m)
