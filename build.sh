@@ -238,7 +238,6 @@ build_oot_modules() {
             local mk_extra_syms=""
             if [ -f "$src_path/Makefile" ]; then
                 echo "  [+] Extracting options from Makefile..."
-                # Wrapper Makefile to extract KBUILD_OPTIONS and KBUILD_EXTRA_SYMBOLS
                 cat <<EOF > "$OUT_DIR/oot_wrapper.mk"
 KERNEL_SRC := $CWD
 KERNEL_ROOT := $CWD
@@ -249,6 +248,7 @@ print_opts:
 	@echo \$(KBUILD_OPTIONS)
 print_syms:
 	@echo \$(KBUILD_EXTRA_SYMBOLS)
+%: ;
 EOF
                 makefile_opts=$(make -s -f "$OUT_DIR/oot_wrapper.mk" print_opts 2>/dev/null || true)
                 mk_extra_syms=$(make -s -f "$OUT_DIR/oot_wrapper.mk" print_syms 2>/dev/null || true)
