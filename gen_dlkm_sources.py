@@ -123,17 +123,19 @@ def scan_directory_configs(dir_path, platforms=None):
 
 def get_rollup_path(rel_path, oot_dir):
     parts = rel_path.split('/')
-    start_idx = 0
-    if parts and parts[0] == os.path.basename(oot_dir.rstrip('/')):
-        start_idx = 1
     
-    real_parts = parts[start_idx:]
-    if len(real_parts) >= 3:
-        ancestor = '/'.join(parts[:start_idx] + real_parts[:3])
+    # Traverse from the shallowest directory under oot_dir down to the full path.
+    # The first ancestor containing a Makefile or Kbuild is our rolled-up path.
+    for i in range(1, len(parts) + 1):
+        ancestor = '/'.join(parts[:i])
         ancestor_full = os.path.join(os.path.dirname(oot_dir.rstrip('/')), ancestor)
-        if os.path.isdir(ancestor_full):
-            if any(os.path.isfile(os.path.join(ancestor_full, f)) for f in ('Makefile', 'Kbuild')):
-                return ancestor
+        
+        # Ensure we are inside the out-of-tree directory
+        if ancestor.startswith(os.path.basename(oot_dir.rstrip('/')) + '/'):
+            if os.path.isdir(ancestor_full):
+                if any(os.path.isfile(os.path.join(ancestor_full, f)) for f in ('Makefile', 'Kbuild')):
+                    return ancestor
+                    
     return rel_path
 
 def topological_sort(nodes, edges):
