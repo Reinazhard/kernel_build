@@ -7,75 +7,99 @@ This document provides a detailed reference for the variables and functions used
 `build.env` is the central source of truth for device-specific configuration.
 
 ### Identity & Architecture
-- `DEVICE_NAME`: The name of the target device (used for logging/display).
-- `ARCH`: Target architecture (default: `arm64`).
-- `DEFCONFIG`: Target configuration file. Supports fragmented configs (e.g., `"gki_defconfig vendor/sun_perf.config"`). Note that `save_defconfig` is only supported for single-file configurations.
+
+| Variable | Description |
+|---|---|
+| `DEVICE_NAME` | The name of the target device (used for logging/display). |
+| `ARCH` | Target architecture (default: `arm64`). |
+| `DEFCONFIG` | Target configuration file. Supports fragmented configs (e.g., `"gki_defconfig vendor/sun_perf.config"`). Note that `savedefconfig` is only supported for single-file configurations. |
 
 ### Compiler & Kbuild Configuration
-- `KCFLAGS`: Kernel C flags passed to all `make` calls.
-- `HOSTCFLAGS`: Host C flags used for compiled host tools.
-- `LLVM`: Set to `1` to use LLVM/Clang toolchain. Set to `0` for GCC.
-- `LLVM_IAS`: Set to `1` to use the Integrated Assembler.
-- `CROSS_COMPILE`: GCC prefix for the main kernel architecture (e.g., `aarch64-linux-android-`).
-- `CROSS_COMPILE_COMPAT`: GCC prefix for 32-bit compatibility mode.
-- `EXTRA_KBUILD_FLAGS`: Additional Kbuild flags (e.g., `CONFIG_ARCH_SUN=y`).
+
+| Variable | Description |
+|---|---|
+| `KCFLAGS` | Kernel C flags passed to all `make` calls. |
+| `HOSTCFLAGS` | Host C flags used for compiled host tools. |
+| `LLVM` | Set to `1` to use LLVM/Clang toolchain. Set to `0` for GCC. |
+| `LLVM_IAS` | Set to `1` to use the Integrated Assembler. |
+| `CROSS_COMPILE` | GCC prefix for the main kernel architecture (e.g., `aarch64-linux-android-`). |
+| `CROSS_COMPILE_COMPAT` | GCC prefix for 32-bit compatibility mode. |
+| `EXTRA_KBUILD_FLAGS` | Additional Kbuild flags (e.g., `CONFIG_ARCH_SUN=y KERNEL_BUILD=0`). |
 
 ### Paths
-- `OUT_DIR`: Directory for build artifacts and intermediate objects.
-- `DIST_DIR`: Final directory where packaged images (`.img`) are moved.
-- `AOSP_TOOLS_DIR`: Path to the folder containing AOSP binaries (`mkbootimg`, etc.).
+
+| Variable | Description |
+|---|---|
+| `OUT_DIR` | Directory for build artifacts and intermediate objects. |
+| `DIST_DIR` | Final directory where packaged images (`.img`) are moved. |
+| `AOSP_TOOLS_DIR` | Path to the folder containing AOSP binaries (`mkbootimg`, etc.). |
 
 ### Boot Parameters
-- `KERNEL_CMDLINE`: Main kernel command line for `boot.img`.
-- `KERNEL_VENDOR_CMDLINE`: Vendor command line for `vendor_boot.img`.
-- `BOARD_BOOTCONFIG`: Bash array of bootconfig parameters for `vendor_boot.img` (Header v4+).
-- `VENDOR_BOOTCONFIG_FILE` / `VENDOR_BOOTCONFIG`: Optional direct parameters to pass custom bootconfig files or space-separated command-line bootconfig parameters directly from the environment.
+
+| Variable | Description |
+|---|---|
+| `KERNEL_CMDLINE` | Main kernel command line for `boot.img`. |
+| `KERNEL_VENDOR_CMDLINE` | Vendor command line for `vendor_boot.img`. |
+| `BOARD_BOOTCONFIG` | Bash array of bootconfig parameters for `vendor_boot.img` (Header v4+). |
+| `VENDOR_BOOTCONFIG_FILE` / `VENDOR_BOOTCONFIG` | Optional direct parameters to pass custom bootconfig files or space-separated command-line bootconfig parameters directly from the environment. |
 
 ### Deployment Configuration
-- `FLASH_METHOD`: The output format for the kernel deployment.
-  - `bootimg`: Traditional Android `.img` files (requires `mkbootimg`).
-  - `anykernel3`: A flashable `.zip` archive that patches the kernel into existing images on the device (preserves original ramdisk).
-- `AK3_DIR`: Path to the AnyKernel3 template directory.
-- `AK3_ZIP_NAME`: The name of the resulting flashable zip file.
+
+| Variable | Description |
+|---|---|
+| `FLASH_METHOD` | The output format for the kernel deployment. <br>• `bootimg`: Traditional Android `.img` files (requires `mkbootimg`).<br>• `anykernel3`: A flashable `.zip` archive that patches the kernel into existing images on the device (preserves original ramdisk). |
+| `AK3_DIR` | Path to the AnyKernel3 template directory. |
+| `AK3_ZIP_NAME` | The name of the resulting flashable zip file. |
 
 ### Image & Partition Parameters
-- `BOOT_HEADER_VERSION`: Android boot image header version (e.g., `4`). Default fallback is `3`.
-- `BUILD_INIT_BOOT_IMG`: Set to `1` to separate the first-stage generic ramdisk into a standalone `init_boot.img` (Android 13+).
-- `GKI_RAMDISK_PREBUILT_BINARY`: Path to the generic prebuilt ramdisk (GKI ramdisk) containing the first-stage init binary.
-- `KERNEL_IMAGE_NAME`: The name of the kernel binary to package (default: `Image`).
-- `PARTITION_SIZE`: Default size (in bytes) for generated partition images.
+
+| Variable | Description |
+|---|---|
+| `BOOT_HEADER_VERSION` | Android boot image header version (e.g., `4`). Default fallback is `3`. |
+| `BUILD_INIT_BOOT_IMG` | Set to `1` to separate the first-stage generic ramdisk into a standalone `init_boot.img` (Android 13+). |
+| `GKI_RAMDISK_PREBUILT_BINARY` | Path to the generic prebuilt ramdisk (GKI ramdisk) containing the first-stage init binary. |
+| `KERNEL_IMAGE_NAME` | The name of the kernel binary to package (default: `Image`). |
+| `PARTITION_SIZE` | Default size (in bytes) for generated partition images. |
 
 ### DTB & DTBO Configuration
-- `DTS_OUT_DIR`: Relative path under `$OUT_DIR` where compiled DTBs are located.
-- `MKDTBOIMG_OPTIONS`: Arguments passed to the `mkdtboimg` tool.
-- `DTBO_LIST`: Bash array of DTBO overlay filenames to include in `dtbo.img`.
-- `DTB_LIST`: Bash array of DTB filenames to be concatenated into `vendor_boot.img`.
+
+| Variable | Description |
+|---|---|
+| `DTS_OUT_DIR` | Relative path under `$OUT_DIR` where compiled DTBs are located. |
+| `MKDTBOIMG_OPTIONS` | Arguments passed to the `mkdtboimg` tool. |
+| `DTBO_LIST` | Bash array of DTBO overlay filenames to include in `dtbo.img`. |
+| `DTB_LIST` | Bash array of DTB filenames to be concatenated into `vendor_boot.img`. |
 
 ### AVB Signing Parameters
-- `AVB_SIGN_BOOT_IMG`: Set to `1`, `true`, or `yes` to enable AVB signing on compiled partitions.
-- `AVB_BOOT_PARTITION_SIZE`: Partition size of `boot.img`.
-- `AVB_BOOT_KEY`: Path to the private key used for signing partitions.
-- `AVB_BOOT_ALGORITHM`: AVB signing algorithm (e.g., `SHA256_RSA4096`).
-- `AVB_VENDOR_BOOT_PARTITION_SIZE`: Custom override size for signing `vendor_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`).
-- `AVB_INIT_BOOT_PARTITION_SIZE`: Custom override size for signing `init_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`).
+
+| Variable | Description |
+|---|---|
+| `AVB_SIGN_BOOT_IMG` | Set to `1`, `true`, or `yes` to enable AVB signing on compiled partitions. |
+| `AVB_BOOT_PARTITION_SIZE` | Partition size of `boot.img`. |
+| `AVB_BOOT_KEY` | Path to the private key used for signing partitions. |
+| `AVB_BOOT_ALGORITHM` | AVB signing algorithm (e.g., `SHA256_RSA4096`). |
+| `AVB_VENDOR_BOOT_PARTITION_SIZE` | Custom override size for signing `vendor_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`). |
+| `AVB_INIT_BOOT_PARTITION_SIZE` | Custom override size for signing `init_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`). |
 
 ### Module Staging & DLKM
-- `SYSTEM_DLKM_FS_TYPE`: Filesystem for `system_dlkm` image (`ext4` or `erofs`).
-- `VENDOR_DLKM_FS_TYPE`: Filesystem for `vendor_dlkm` image (`ext4` or `erofs`).
-- `SYSTEM_DLKM_GEN_FLATTEN_IMAGE`: Set to `1` for a flat module directory structure.
-- `SYSTEM_DLKM_MODULES_LIST`: Path to the load list for the system partition.
-- `VENDOR_DLKM_MODULES_LIST`: Path to the load list for the vendor partition.
-- `VENDOR_BOOT_MODULES_LIST`: Path to modules included in the ramdisk.
-- `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME`: Name of the custom vendor boot ramdisk fragment containing compiled modules (e.g. `"dlkm"`). If set, `initramfs.img` is compiled as a standalone fragment.
-- `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_MKBOOTIMG_ARGS`: Optional extra mkbootimg arguments for the fragment.
+
+| Variable | Description |
+|---|---|
+| `SYSTEM_DLKM_FS_TYPE` | Filesystem for `system_dlkm` image (`ext4` or `erofs`). |
+| `VENDOR_DLKM_FS_TYPE` | Filesystem for `vendor_dlkm` image (`ext4` or `erofs`). |
+| `SYSTEM_DLKM_GEN_FLATTEN_IMAGE` | Set to `1` for a flat module directory structure. |
+| `SYSTEM_DLKM_MODULES_LIST` | Path to the load list for the system partition. |
+| `VENDOR_DLKM_MODULES_LIST` | Path to the load list for the vendor partition. |
+| `VENDOR_BOOT_MODULES_LIST` | Path to modules included in the ramdisk. |
+| `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME` | Name of the custom vendor boot ramdisk fragment containing compiled modules (e.g. `"dlkm"`). If set, `initramfs.img` is compiled as a standalone fragment. |
+| `INITRAMFS_VENDOR_RAMDISK_FRAGMENT_MKBOOTIMG_ARGS` | Optional extra mkbootimg arguments for the fragment. |
 
 ### Out-of-Tree (OOT) Modules
-- `OOT_MODULE_DIRS`: Directories to search for compiled `.ko` files after OOT building.
-- `DLKM_SOURCES`: Structured list of OOT modules.
-  - Format: `"source_path:target_partition:ROOT_VARIABLE"`
-  - `source_path`: Relative path to module source.
-  - `target_partition`: Partition to install into.
-  - `ROOT_VARIABLE`: The variable name the module's Makefile expects for its root path.
+
+| Variable | Description |
+|---|---|
+| `OOT_MODULE_DIRS` | Directories to search for compiled `.ko` files after OOT building. |
+| `DLKM_SOURCES` | Structured list of OOT modules.<br>• *Format*: `"source_path:ROOT_VARIABLE:extra_kbuild_opts"`<br>• `source_path`: Relative path to module source.<br>• `ROOT_VARIABLE`: The variable name the module's Makefile expects for its root path.<br>• `extra_kbuild_opts`: Space-separated list of build flags parsed by the scanner script. |
 
 ---
 
@@ -117,6 +141,27 @@ This script is the entry point for new environments:
 ## `gen_dlkm_sources.py` OOT Source Scanner
 
 The `gen_dlkm_sources.py` script is a universal developer utility that automatically scans and generates correct out-of-tree module configurations for the `DLKM_SOURCES` array in `build.env`.
+
+```mermaid
+graph TD
+    A["Start gen_dlkm_sources.py"] --> B["1. Match load list (modules.load)"]
+    B --> C["2. Detect Target Platform Filters"]
+    C --> C1{"CLI trailing args passed?"}
+    C1 -- "Yes" --> C2["Use CLI arguments as target platforms"]
+    C1 -- "No" --> C3["Combine OS environment & static build.env parsing"]
+    C2 --> D["3. Recursive techpack & OOT directory scan"]
+    C3 --> D
+    D --> D1["Extract Kbuild options & dependencies"]
+    D1 --> D2{"File platform-specific (.conf/.mk)?"}
+    D2 -- "Yes" --> D3{"Matches whitelist platforms?"}
+    D3 -- "Yes" --> D4["Parse & merge configurations"]
+    D3 -- "No" --> D5["Ignore/Skip file configurations"]
+    D2 -- "No" --> D4
+    D4 --> E["4. DFS Topological Dependency Sort"]
+    D5 --> E
+    E --> F["5. Generate DLKM_SOURCES Array Block"]
+    F --> G["Print output block to stdout"]
+```
 
 ### Execution Flow & Logic
 1. **Modules Loader List Matching**: Reads your requested module load list (e.g., `modules.load`) to match exact target drivers and folder names under the OOT modules directory.
