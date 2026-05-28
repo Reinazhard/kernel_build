@@ -29,6 +29,7 @@ This document provides a detailed reference for the variables and functions used
 - `KERNEL_CMDLINE`: Main kernel command line for `boot.img`.
 - `KERNEL_VENDOR_CMDLINE`: Vendor command line for `vendor_boot.img`.
 - `BOARD_BOOTCONFIG`: Bash array of bootconfig parameters for `vendor_boot.img` (Header v4+).
+- `VENDOR_BOOTCONFIG_FILE` / `VENDOR_BOOTCONFIG`: Optional direct parameters to pass custom bootconfig files or space-separated command-line bootconfig parameters directly from the environment.
 
 ### Deployment Configuration
 - `FLASH_METHOD`: The output format for the kernel deployment.
@@ -38,7 +39,9 @@ This document provides a detailed reference for the variables and functions used
 - `AK3_ZIP_NAME`: The name of the resulting flashable zip file.
 
 ### Image & Partition Parameters
-- `BOOT_HEADER_VERSION`: Android boot image header version (e.g., `4`).
+- `BOOT_HEADER_VERSION`: Android boot image header version (e.g., `4`). Default fallback is `3`.
+- `BUILD_INIT_BOOT_IMG`: Set to `1` to separate the first-stage generic ramdisk into a standalone `init_boot.img` (Android 13+).
+- `GKI_RAMDISK_PREBUILT_BINARY`: Path to the generic prebuilt ramdisk (GKI ramdisk) containing the first-stage init binary.
 - `KERNEL_IMAGE_NAME`: The name of the kernel binary to package (default: `Image`).
 - `PARTITION_SIZE`: Default size (in bytes) for generated partition images.
 
@@ -47,6 +50,14 @@ This document provides a detailed reference for the variables and functions used
 - `MKDTBOIMG_OPTIONS`: Arguments passed to the `mkdtboimg` tool.
 - `DTBO_LIST`: Bash array of DTBO overlay filenames to include in `dtbo.img`.
 - `DTB_LIST`: Bash array of DTB filenames to be concatenated into `vendor_boot.img`.
+
+### AVB Signing Parameters
+- `AVB_SIGN_BOOT_IMG`: Set to `1`, `true`, or `yes` to enable AVB signing on compiled partitions.
+- `AVB_BOOT_PARTITION_SIZE`: Partition size of `boot.img`.
+- `AVB_BOOT_KEY`: Path to the private key used for signing partitions.
+- `AVB_BOOT_ALGORITHM`: AVB signing algorithm (e.g., `SHA256_RSA4096`).
+- `AVB_VENDOR_BOOT_PARTITION_SIZE`: Custom override size for signing `vendor_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`).
+- `AVB_INIT_BOOT_PARTITION_SIZE`: Custom override size for signing `init_boot.img` (falls back to `AVB_BOOT_PARTITION_SIZE`).
 
 ### Module Staging & DLKM
 - `SYSTEM_DLKM_FS_TYPE`: Filesystem for `system_dlkm` image (`ext4` or `erofs`).
@@ -82,11 +93,13 @@ The script enforces mutual exclusivity between LLVM and GCC. If `LLVM=1` is dete
 ### Staging & Assembly
 - `stage_modules()`: Installs all compiled modules (in-tree and OOT) into a unified staging directory. Handles symbol stripping and `depmod`.
 - `assemble_images()`: The final packaging phase.
-  1. Concatenates DTBs.
-  2. Generates `boot.img`.
-  3. Generates `dtbo.img`.
-  4. Generates `vendor_boot.img` with ramdisk and DTBs.
-  5. Calls `build_utils.sh` to generate `vendor_dlkm` and `system_dlkm` images.
+  1. Generates `dtbo.img` from the compiled overlays.
+  2. Generates `vendor_dlkm` and `system_dlkm` partition images using AOSP tools.
+  3. Concatenates DTBs into a single unified `dtb.img`.
+  4. If `FLASH_METHOD="anykernel3"` is defined, compiles the flashable AnyKernel3 deployment zip and returns early, bypassing all full-partition image packaging.
+  5. Otherwise, delegates `boot.img` and `vendor_boot.img` packaging to AOSP's standard `build_boot_images` function with automated module deduplication.
+  6. Packages `init_boot.img` under header v4 if `BUILD_INIT_BOOT_IMG=1`.
+  7. Runs AVB signing on the resulting partitions.
 
 ---
 
