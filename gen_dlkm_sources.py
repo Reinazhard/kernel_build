@@ -39,7 +39,10 @@ def parse_makefile_targets(filepath):
                 m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?|:=|\+=|=)', line)
                 if m_root:
                     candidate = m_root.group(1)
-                    if candidate != "KERNEL_ROOT":
+                    if (candidate != "KERNEL_ROOT" and 
+                        "_INC_" not in candidate and 
+                        "DATARMNET" not in candidate and 
+                        "RMNET_CORE" not in candidate):
                         root_var = candidate
     except Exception:
         pass
