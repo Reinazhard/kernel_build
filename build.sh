@@ -545,6 +545,13 @@ assemble_images() {
             build_vendor_boot_modules
             export BUILD_INITRAMFS=1
             export INITRAMFS_STAGING_DIR="$STAGING_DIR/vendor_boot"
+
+            # If INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME is set, package standalone initramfs.img fragment
+            if [ -n "$INITRAMFS_VENDOR_RAMDISK_FRAGMENT_NAME" ]; then
+                echo "  [+] Packaging standalone initramfs.img fragment..."
+                mkdir -p "$DIST_DIR"
+                mkbootfs "$INITRAMFS_STAGING_DIR" | $RAMDISK_COMPRESS > "$DIST_DIR/initramfs.img"
+            fi
         else
             export BUILD_INITRAMFS=0
             export INITRAMFS_STAGING_DIR=""
