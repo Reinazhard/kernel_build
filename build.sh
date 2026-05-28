@@ -228,7 +228,7 @@ build_oot_modules() {
             local root_val="$src_path"
             # Platform-specific root path adjustments should ideally be in build.env
             # but we keep this logic for compatibility with existing techpack structures
-            if [[ "$root_var" == MSM_*_ROOT ]] || [[ "$root_var" == SYNC_FENCE_ROOT ]] || [[ "$root_var" == VIDEO_ROOT ]]; then
+            if [[ "$root_var" == MSM_*_ROOT ]] || [[ "$root_var" == SYNC_FENCE_ROOT ]] || [[ "$root_var" == VIDEO_ROOT ]] || [[ "$root_var" == WLAN_PLATFORM_ROOT ]]; then
                 root_val="$src_path/../"
             fi
 

@@ -353,6 +353,22 @@ def main():
     for path in sorted_found_paths:
         root_var = path_to_root_var[path]
         configs = scan_directory_configs(os.path.join(os.path.dirname(oot_dir), path), platforms)
+        
+        # Dynamically assign MODNAME if missing in configs
+        if 'MODNAME' not in configs:
+            # Completely filter out template/macro strings containing format braces
+            matched_targets = [
+                t for t, (p, rv) in mapping.items() 
+                if get_rollup_path(p, oot_dir) == path and '{' not in t and '}' not in t
+            ]
+            
+            # Prioritize wanted modules first
+            wanted_matched = [t for t in matched_targets if t in wanted_modules]
+            if wanted_matched:
+                configs['MODNAME'] = sorted(wanted_matched)[0]
+            elif matched_targets:
+                configs['MODNAME'] = sorted(matched_targets)[0]
+                
         config_opts = " ".join(f"{k}={v}" for k, v in sorted(configs.items()))
         if config_opts:
             print(f'    "{path}:{root_var}:{config_opts}"')
