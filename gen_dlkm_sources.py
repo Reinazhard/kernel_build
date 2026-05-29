@@ -17,75 +17,134 @@ def parse_bzl_targets(filepath):
         pass
     return targets
 
-def parse_makefile_targets(filepath):
-    targets = []
-    root_var = None
-    try:
-        with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            for line in f:
-                line_lower = line.lower()
-                # Skip ccflags/cflags/cppflags lines to avoid matching preprocessor variables
-                if any(x in line_lower for x in ('ccflags', 'cflags', 'cppflags')):
-                    continue
-                line = line.strip()
-                # Find obj-m += name.o, obj-y += name.o, or obj-$(CONFIG_...) += name.o
-                m_obj = re.search(r'\bobj-[a-zA-Z0-9_$()_-]+\s*\+?=\s*([a-zA-Z0-9_-]+)\.o', line)
-                if m_obj:
-                    targets.append(m_obj.group(1))
-                
-                # Find ROOT, PATH, or DIR variables: VARIABLE_ROOT ?= ... or VARIABLE_ROOT = ...
-                # Supports assignments anywhere on the line, e.g. within KBUILD_OPTIONS
-                # Avoids matching C preprocessor definitions like -DVAR_ROOT=
-                m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?|:=|\+=|=)', line)
-                if m_root:
-                    candidate = m_root.group(1)
-                    if (candidate != "KERNEL_ROOT" and 
-                        "_INC_" not in candidate and 
-                        "DATARMNET" not in candidate and 
-                        "RMNET_CORE" not in candidate):
-                        root_var = candidate
-    except Exception:
-        pass
-    return targets, root_var
+def evaluate_condition(cond_str, variables):
+    cond_str = cond_str.strip()
+    # Resolve variables: e.g. $(VAR)
+    resolved = cond_str
+    for _ in range(5):  # Resolve nested variables up to 5 times
+        new_resolved = re.sub(
+            r'\$\(([a-zA-Z0-9_-]+)\)',
+            lambda m: variables.get(m.group(1), ""),
+            resolved
+        )
+        if new_resolved == resolved:
+            break
+        resolved = new_resolved
 
-def parse_makefile_dependencies(filepath):
-    deps = []
+    # Parse arguments
+    # Case 1: (arg1, arg2)
+    m_paren = re.match(r'^\((.*)\)$', resolved)
+    if m_paren:
+        parts = m_paren.group(1).split(',', 1)
+        if len(parts) == 2:
+            return parts[0].strip() == parts[1].strip()
+        else:
+            return False
+
+    # Case 2: "arg1" "arg2" or 'arg1' 'arg2'
+    m_quotes = re.match(r'^["\'](.*?)["\']\s+["\'](.*?)["\']$', resolved)
+    if m_quotes:
+        return m_quotes.group(1) == m_quotes.group(2)
+
+    return False
+
+def get_active_makefile_lines(filepath, platforms=None):
+    active_lines = []
+    # Seed variables
     variables = {}
+    if platforms:
+        for p in platforms:
+            variables[f"CONFIG_ARCH_{p.upper()}"] = "y"
+            variables[f"CONFIG_SOC_{p.upper()}"] = "y"
+
     try:
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-            lines = f.read().splitlines()
+            content = f.read()
+            # Join backslash continuation lines
+            content = content.replace('\\\n', ' ').replace('\\\r\n', ' ')
+            lines = content.splitlines()
             
-            # 1. Parse variable assignments
+            if_stack = []
             for line in lines:
-                line = line.strip()
-                if not line or line.startswith('#'):
+                stripped = line.strip()
+                if not stripped:
                     continue
-                # Match: VAR = value or VAR := value or VAR += value
-                m_var = re.match(r'^\s*([A-Za-z0-9_-]+)\s*(?:\?|:=|\+=|=)\s*(.*)', line)
+                
+                # Check for conditional lines
+                m_ifeq = re.match(r'^\s*ifeq\s+(.*)', stripped)
+                if m_ifeq:
+                    cond_val = evaluate_condition(m_ifeq.group(1), variables)
+                    if_stack.append(cond_val)
+                    continue
+                    
+                m_ifneq = re.match(r'^\s*ifneq\s+(.*)', stripped)
+                if m_ifneq:
+                    cond_val = not evaluate_condition(m_ifneq.group(1), variables)
+                    if_stack.append(cond_val)
+                    continue
+                    
+                if stripped.startswith('else'):
+                    if if_stack:
+                        if_stack[-1] = not if_stack[-1]
+                    continue
+                    
+                if stripped.startswith('endif'):
+                    if if_stack:
+                        if_stack.pop()
+                    continue
+                    
+                # Determine if current block is active
+                is_active = all(if_stack)
+                if not is_active:
+                    continue
+                    
+                # Store local variable assignments in variables table to support condition resolution
+                m_var = re.match(r'^\s*([A-Za-z0-9_-]+)\s*(?:\?|:=|\+=|=)\s*(.*)', stripped)
                 if m_var:
                     name = m_var.group(1).strip()
                     val = m_var.group(2).strip()
                     variables[name] = val
                     
-            # 2. Parse dependencies with variable substitution
-            for line in lines:
-                line = line.strip()
-                if not line or line.startswith('#'):
-                    continue
-                
-                # Perform variable substitution: $(VAR) -> value
-                substituted_line = line
-                for var_ref in re.findall(r'\$\(([A-Za-z0-9_-]+)\)', substituted_line):
-                    if var_ref in variables:
-                        substituted_line = substituted_line.replace(f"$({var_ref})", variables[var_ref])
-                        
-                # Find KBUILD_EXTRA_SYMBOLS=.../<dep_folder>/Module.symvers anywhere in the line
-                matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', substituted_line)
-                for m in matches:
-                    if m not in deps:
-                        deps.append(m)
+                active_lines.append(stripped)
     except Exception:
         pass
+    return active_lines, variables
+
+def parse_makefile_targets(filepath, platforms=None):
+    targets = []
+    root_var = None
+    lines, _ = get_active_makefile_lines(filepath, platforms)
+    for line in lines:
+        line_lower = line.lower()
+        if any(x in line_lower for x in ('ccflags', 'cflags', 'cppflags')):
+            continue
+        m_obj = re.search(r'\bobj-[a-zA-Z0-9_$()_-]+\s*\+?=\s*([a-zA-Z0-9_-]+)\.o', line)
+        if m_obj:
+            targets.append(m_obj.group(1))
+        m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?|:=|\+=|=)', line)
+        if m_root:
+            candidate = m_root.group(1)
+            if (candidate != "KERNEL_ROOT" and 
+                "_INC_" not in candidate and 
+                "DATARMNET" not in candidate and 
+                "RMNET_CORE" not in candidate):
+                root_var = candidate
+    return targets, root_var
+
+def parse_makefile_dependencies(filepath, platforms=None):
+    deps = []
+    lines, variables = get_active_makefile_lines(filepath, platforms)
+    for line in lines:
+        # Perform variable substitution: $(VAR) -> value
+        substituted_line = line
+        for var_ref in re.findall(r'\$\(([A-Za-z0-9_-]+)\)', substituted_line):
+            if var_ref in variables:
+                substituted_line = substituted_line.replace(f"$({var_ref})", variables[var_ref])
+                
+        matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', substituted_line)
+        for m in matches:
+            if m not in deps:
+                deps.append(m)
     return deps
 
 def scan_directory_configs(dir_path, platforms=None):
@@ -99,71 +158,48 @@ def scan_directory_configs(dir_path, platforms=None):
             is_generic = f in ('Makefile', 'Kbuild', 'dependency.mk', 'EnableBazel.mk')
             if f == 'Android.mk':
                 continue
-            # If the file is platform-specific (.conf or non-generic .mk), only keep if it matches target SoC platforms if specified
             if not is_generic and (f.endswith('.conf') or f.endswith('.mk')):
                 if platforms and not any(p in name_lower for p in platforms):
                     continue
                 
             if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
                 filepath = os.path.join(root, f)
-                try:
-                    with open(filepath, 'r', encoding='utf-8', errors='ignore') as file:
-                        content = file.read()
-                        # Join backslash continuation lines
-                        content = content.replace('\\\n', ' ').replace('\\\r\n', ' ')
-                        for line in content.splitlines():
-                            line = line.strip()
-                            if not line or line.startswith('#'):
+                lines, _ = get_active_makefile_lines(filepath, platforms)
+                for line in lines:
+                    # 1. Parse KBUILD_OPTIONS assignments
+                    m_kbuild = re.search(r'\bKBUILD_OPTIONS\s*(?:\?|:=|\+=|=)\s*(.*)', line)
+                    if m_kbuild:
+                        opt_str = m_kbuild.group(1).strip()
+                        for key, val in re.findall(r'\b([a-zA-Z0-9_-]+)=(\S+)', opt_str):
+                            if '$(' in val or ')' in val:
                                 continue
-                            
-                            # 1. Parse KBUILD_OPTIONS assignments
-                            m_kbuild = re.search(r'\bKBUILD_OPTIONS\s*(?:\?|:=|\+=|=)\s*(.*)', line)
-                            if m_kbuild:
-                                opt_str = m_kbuild.group(1).strip()
-                                for key, val in re.findall(r'\b([a-zA-Z0-9_-]+)=(\S+)', opt_str):
-                                    if '$(' in val or ')' in val:
-                                        continue
-                                    if key == 'KBUILD_EXTRA_SYMBOLS':
-                                        continue
-                                    if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
-                                        continue
-                                    # If the option is a target architecture option, ignore it if it doesn't match active platforms
-                                    m_arch = re.match(r'^CONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)', key)
-                                    if m_arch:
-                                        arch_suffix = m_arch.group(1).lower()
-                                        if platforms and not any(p in arch_suffix or arch_suffix in p for p in platforms):
-                                            continue
-                                    if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
-                                        pass
-                                    else:
-                                        val = val.strip('"\'')
-                                    configs[key] = val
+                            if key == 'KBUILD_EXTRA_SYMBOLS':
                                 continue
-                            
-                            # 2. Parse direct CONFIG_* or MODNAME assignments
-                            m_direct = re.search(r'^\s*(?:export\s+)?\b(CONFIG_[A-Z0-9_-]+|MODNAME)\s*(?:\?|:=|\+=|=)\s*(\S+)', line)
-                            if m_direct:
-                                key = m_direct.group(1)
-                                val = m_direct.group(2)
-                                if '$(' in val or ')' in val:
-                                    continue
-                                if key == 'KBUILD_EXTRA_SYMBOLS':
-                                    continue
-                                if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
-                                    continue
-                                # If the option is a target architecture option, ignore it if it doesn't match active platforms
-                                m_arch = re.match(r'^CONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)', key)
-                                if m_arch:
-                                    arch_suffix = m_arch.group(1).lower()
-                                    if platforms and not any(p in arch_suffix or arch_suffix in p for p in platforms):
-                                        continue
-                                if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
-                                    pass
-                                else:
-                                    val = val.strip('"\'')
-                                configs[key] = val
-                except Exception:
-                    pass
+                            if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
+                                continue
+                            if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
+                                pass
+                            else:
+                                val = val.strip('"\'')
+                            configs[key] = val
+                        continue
+                    
+                    # 2. Parse direct CONFIG_* or MODNAME assignments
+                    m_direct = re.search(r'^\s*(?:export\s+)?\b(CONFIG_[A-Z0-9_-]+|MODNAME)\s*(?:\?|:=|\+=|=)\s*(\S+)', line)
+                    if m_direct:
+                        key = m_direct.group(1)
+                        val = m_direct.group(2)
+                        if '$(' in val or ')' in val:
+                            continue
+                        if key == 'KBUILD_EXTRA_SYMBOLS':
+                            continue
+                        if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
+                            continue
+                        if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
+                            pass
+                        else:
+                            val = val.strip('"\'')
+                        configs[key] = val
     return configs
 
 
@@ -305,11 +341,11 @@ def main():
         for f in files:
             if f in ('Makefile', 'Kbuild'):
                 makefile_path = os.path.join(root, f)
-                t, rv = parse_makefile_targets(makefile_path)
+                t, rv = parse_makefile_targets(makefile_path, platforms)
                 targets.extend(t)
                 if rv and not root_var:
                     root_var = rv
-                d = parse_makefile_dependencies(makefile_path)
+                d = parse_makefile_dependencies(makefile_path, platforms)
                 for dep in d:
                     if dep not in deps:
                         deps.append(dep)
@@ -332,7 +368,7 @@ def main():
                     # Look in parent Makefile
                     parent_makefile = os.path.join(os.path.dirname(root), 'Makefile')
                     if os.path.isfile(parent_makefile):
-                        _, p_root = parse_makefile_targets(parent_makefile)
+                        _, p_root = parse_makefile_targets(parent_makefile, platforms)
                         cur_root_var = p_root
                         
                 if not cur_root_var:
