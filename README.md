@@ -60,21 +60,6 @@ Use the unified build script to compile and package:
 - `tools/`: Prebuilt AOSP binaries (mkbootimg, avbtool, etc.).
 - `DOCS.md`: Comprehensive technical documentation.
 
-## Build Pipeline Flow
-
-KOMI executes compilation and packaging in five unified phases:
-
-```mermaid
-graph TD
-    A["Phase 0: Configuration (Defconfig)"] --> B["Phase 1: In-Tree Compilation (Kernel, DTBs, Modules)"]
-    B --> C["Phase 2: OOT Module Compilation (Iterative Kbuild)"]
-    C --> D["Phase 3: Module Staging (Unified Tree Staging, Strip, Depmod)"]
-    D --> E["Phase 4: Image Assembly & Packaging"]
-    E --> F{"FLASH_METHOD"}
-    F -- "anykernel3" --> G["Build Patch-Flashable Zip (AnyKernel3)"]
-    F -- "bootimg" --> H["Build Partition Images (boot, vendor_boot, init_boot, dtbo, *_dlkm)"]
-    H --> I["AVB Sign Partition Images"]
-```
 
 ## Key Features
 
