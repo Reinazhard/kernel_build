@@ -477,19 +477,23 @@ def main():
             dev_clean = device_env.strip().lower()
             platforms.append(dev_clean)
             
-            # Built-in Device to SoC Platform mapping dictionary
-            device_to_soc = {
-                "annibale": "sun",
-                "annibale_perf": "sun",
-            }
-            if dev_clean in device_to_soc:
-                platforms.append(device_to_soc[dev_clean])
-                
         extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS") or env_vars.get("EXTRA_KBUILD_FLAGS", "")
         if extra_flags:
             matches = re.findall(r'\bCONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)\s*=\s*y\b', extra_flags)
             if matches:
                 platforms.extend([m.lower() for m in matches])
+
+        # Dynamically extract target platform/SoC candidates from DEFCONFIG filenames directly
+        defconfig_val = os.environ.get("DEFCONFIG") or env_vars.get("DEFCONFIG", "")
+        if defconfig_val:
+            for cfg in defconfig_val.split():
+                base = os.path.basename(cfg)
+                clean = base.replace('.config', '').replace('_defconfig', '').replace('_perf', '').strip()
+                if clean:
+                    for part in re.split(r'[_-]+', clean.lower()):
+                        if part and part != "gki" and part not in platforms:
+                            platforms.append(part)
+
         seen = set()
         platforms = [x for x in platforms if not (x in seen or seen.add(x))]
     
