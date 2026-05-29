@@ -452,6 +452,66 @@ def update_build_env(new_dlkm_sources_lines):
     except Exception as e:
         print(f"Error updating build.env: {e}", file=sys.stderr)
 
+def extract_platforms_from_bzl(device_name):
+    candidates = []
+    if not device_name:
+        return candidates
+        
+    search_roots = [os.getcwd(), os.path.dirname(os.path.abspath(__file__))]
+    
+    device_bzl = None
+    for root_dir in search_roots:
+        possible_paths = [
+            os.path.join(root_dir, "kernel", f"{device_name}.bzl"),
+            os.path.join(root_dir, f"{device_name}.bzl")
+        ]
+        for p in possible_paths:
+            if os.path.isfile(p):
+                device_bzl = p
+                break
+        if device_bzl:
+            break
+            
+    if not device_bzl:
+        for root_dir in search_roots:
+            if os.path.isdir(root_dir):
+                for r, dirs, files in os.walk(root_dir):
+                    if f"{device_name}.bzl" in files:
+                        device_bzl = os.path.join(r, f"{device_name}.bzl")
+                        break
+            if device_bzl:
+                break
+                
+    if device_bzl:
+        try:
+            device_dir = os.path.dirname(device_bzl)
+            with open(device_bzl, 'r', encoding='utf-8', errors='ignore') as f:
+                content = f.read()
+                
+            m_target = re.search(r'\btarget_name\s*=\s*["\']([^"\']+)["\']', content)
+            if m_target:
+                candidates.append(m_target.group(1).lower())
+                
+            loads = re.findall(r'load\(\s*":([^"]+)\.bzl"', content)
+            loads += re.findall(r"load\(\s*':([^']+)\.bzl'", content)
+            
+            for load_name in loads:
+                candidates.append(load_name.lower())
+                load_path = os.path.join(device_dir, f"{load_name}.bzl")
+                if os.path.isfile(load_path):
+                    try:
+                        with open(load_path, 'r', encoding='utf-8', errors='ignore') as lf:
+                            lcontent = lf.read()
+                        m_arch = re.search(r'\btarget_arch\s*=\s*["\']([^"\']+)["\']', lcontent)
+                        if m_arch:
+                            candidates.append(m_arch.group(1).lower())
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+            
+    return candidates
+
 def main():
     update_env = False
     if "--update-env" in sys.argv:
@@ -476,6 +536,12 @@ def main():
         if device_env:
             dev_clean = device_env.strip().lower()
             platforms.append(dev_clean)
+            
+            # Dynamically extract platform & architecture candidates from Bazel config .bzl files!
+            bzl_platforms = extract_platforms_from_bzl(dev_clean)
+            for bp in bzl_platforms:
+                if bp not in platforms:
+                    platforms.append(bp)
             
         extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS") or env_vars.get("EXTRA_KBUILD_FLAGS", "")
         if extra_flags:
