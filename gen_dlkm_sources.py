@@ -127,6 +127,12 @@ def scan_directory_configs(dir_path, platforms=None):
                                         continue
                                     if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
                                         continue
+                                    # If the option is a target architecture option, ignore it if it doesn't match active platforms
+                                    m_arch = re.match(r'^CONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)', key)
+                                    if m_arch:
+                                        arch_suffix = m_arch.group(1).lower()
+                                        if platforms and not any(p in arch_suffix or arch_suffix in p for p in platforms):
+                                            continue
                                     if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
                                         pass
                                     else:
@@ -145,6 +151,12 @@ def scan_directory_configs(dir_path, platforms=None):
                                     continue
                                 if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
                                     continue
+                                # If the option is a target architecture option, ignore it if it doesn't match active platforms
+                                m_arch = re.match(r'^CONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)', key)
+                                if m_arch:
+                                    arch_suffix = m_arch.group(1).lower()
+                                    if platforms and not any(p in arch_suffix or arch_suffix in p for p in platforms):
+                                        continue
                                 if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
                                     pass
                                 else:
