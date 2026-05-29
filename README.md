@@ -23,18 +23,19 @@ If your workspace uses Out-of-Tree (OOT) modules, you can use the OOT source sca
 
 Assuming you have initialized your environment with `envsetup.sh`:
 ```bash
-# Run the OOT source scanner utility from the repository
+# Run the OOT source scanner and print the topologically sorted array
 python3 ./build-kernel/gen_dlkm_sources.py <oot_modules_dir> <modules_list_file>
 
-# Example:
-python3 ./build-kernel/gen_dlkm_sources.py sm8750-modules modules.load
+# (Recommended) Run the OOT source scanner and automatically update build.env
+python3 ./build-kernel/gen_dlkm_sources.py <oot_modules_dir> <modules_list_file> --update-env
 ```
 
 The script automatically:
-- Reads your target platform configurations from your active shell environment or statically parses `build.env` (analyzing `$DEVICE_NAME` and `$EXTRA_KBUILD_FLAGS`).
-- Recursively scans the OOT directory, extracting Kbuild options, KBUILD_EXTRA_SYMBOLS dependencies, and custom Makefile configurations.
-- Filters and whitelists only the configurations relevant to your active SoC target.
-- Generates and prints a topologically sorted `DLKM_SOURCES` array block to `stdout` which you can review and paste directly into your `build.env`.
+- **Deduces Platform Codenames dynamically** (zero hardcoding) by recursively parsing Bazel config `.bzl` files (e.g. mapping `DEVICE_NAME` to `annibale.bzl` -> `sun.bzl`), alongside `DEFCONFIG` and `EXTRA_KBUILD_FLAGS` variables from `build.env`.
+- **Recursively parses Makefiles & includes** inline, evaluating advanced GNU Make functions (`wildcard`, `filter`, `patsubst`, etc.) during variable resolution.
+- **Validates relative path overrides** (e.g. `=../` or `=./`) on the active filesystem, pruning bogus paths.
+- **Topologically sorts** modules by dependency order to compile them in the exact order required.
+- **Surgically updates** `build.env` directly if the `--update-env` flag is specified.
 
 ### 3. Build
 Use the unified build script to compile and package:

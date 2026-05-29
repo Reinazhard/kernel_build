@@ -145,34 +145,39 @@ The `gen_dlkm_sources.py` script is a universal developer utility that automatic
 ```mermaid
 graph TD
     A["Start gen_dlkm_sources.py"] --> B["1. Match load list (modules.load)"]
-    B --> C["2. Detect Target Platform Filters"]
-    C --> C1{"CLI trailing args passed?"}
+    B --> C["2. Dynamic Platform & SoC Deduction"]
+    C --> C1{"Target platforms in CLI?"}
     C1 -- "Yes" --> C2["Use CLI arguments as target platforms"]
-    C1 -- "No" --> C3["Combine OS environment & static build.env parsing"]
-    C2 --> D["3. Recursive techpack & OOT directory scan"]
-    C3 --> D
-    D --> D1["Extract Kbuild options & dependencies"]
-    D1 --> D2{"File platform-specific (.conf/.mk)?"}
-    D2 -- "Yes" --> D3{"Matches whitelist platforms?"}
-    D3 -- "Yes" --> D4["Parse & merge configurations"]
-    D3 -- "No" --> D5["Ignore/Skip file configurations"]
-    D2 -- "No" --> D4
-    D4 --> E["4. DFS Topological Dependency Sort"]
-    D5 --> E
+    C1 -- "No" --> C3["Parse build.env variables (DEVICE_NAME, DEFCONFIG, EXTRA_KBUILD_FLAGS)"]
+    C3 --> C4["Extract platform/architecture values recursively from Bazel config .bzl files"]
+    C2 --> D["3. Recursive include & Kbuild directory scan"]
+    C4 --> D
+    D --> D1["Inline recursive include directives parsing"]
+    D1 --> D2["Advanced GNU Make function evaluation (wildcard, filter, patsubst, etc.)"]
+    D2 --> D3["Verify dynamic relative path overrides on active filesystem"]
+    D3 --> E["4. DFS Topological Dependency Sort"]
     E --> F["5. Generate DLKM_SOURCES Array Block"]
-    F --> G["Print output block to stdout"]
+    F --> F1{"--update-env passed?"}
+    F1 -- "Yes" --> F2["Surgically rewrite build.env directly"]
+    F1 -- "No" --> F3["Print topologically sorted block to stdout"]
 ```
 
 ### Execution Flow & Logic
 1. **Modules Loader List Matching**: Reads your requested module load list (e.g., `modules.load`) to match exact target drivers and folder names under the OOT modules directory.
-2. **Platform-Specific Filtering**:
-   - Auto-detects target platform filters from active environment variables or by statically parsing `build.env` (checking `$TARGET_PLATFORMS`, `$DEVICE_NAME`, and `$EXTRA_KBUILD_FLAGS`).
-   - Trailing command-line arguments completely override the environment-detected platforms.
-   - If target platforms are specified (e.g. `sun`, `annibale`), it ignores platform-specific files (`.conf` and non-generic `.mk`) that do not match the whitelist, preventing the merging of conflicting legacy configurations (like compiling SM8150 drivers on SM8750).
-   - If no platforms are specified, it remains fully universal and extracts options across all config files.
-3. **Option & Symbol Extraction**: Recursively parses all local Makefiles, Kbuild files, and platform configs to extract custom Kbuild options and inter-module dependencies via `KBUILD_EXTRA_SYMBOLS`.
+2. **Dynamic Platform & SoC Deduction (Zero Hardcoding)**:
+   - Auto-detects target platform filters dynamically from active environment variables or by parsing `build.env` (checking `TARGET_PLATFORMS`, `DEVICE_NAME`, `DEFCONFIG`, and `EXTRA_KBUILD_FLAGS`).
+   - If a device configuration is loaded (e.g. `DEVICE_NAME="annibale"`), the script automatically searches for the device Bazel configuration `.bzl` file (e.g., `annibale.bzl`), parses its declared `target_name` and recursively traverses its loaded dependencies to extract `target_arch` directly from the architecture config (e.g. `sun` from `sun.bzl`).
+   - Dynamically parses `DEFCONFIG` configuration filenames (e.g., `vendor/sun_perf.config` -> `sun`) to extract platform candidates, keeping the script fully generic and portable.
+   - Command-line platform arguments override environment-detected targets.
+3. **Advanced Makefile & Kbuild Extraction**:
+   - **Recursive `include` Directive Parser**: Parses and inline processes standard `include` and `-include` directives recursively, merging variables tables correctly.
+   - **Advanced Makefile Functions**: Evaluates common GNU Make functions (`$(wildcard ...)`, `$(filter ...)`, `$(filter-out ...)`, `$(patsubst ...)`, `$(addprefix ...)`, `$(addsuffix ...)`, `$(subst ...)`) recursively during variable substitution.
+   - **Operator Assignment Extraction**: Parses all variable operators (`?=`, `:=`, `+=`, `=`) cleanly without operator leakage.
+   - **Active Filesystem Override Validation**: Tests dynamic relative path overrides (e.g., `=../` or `=./`) against the actual directory structure on the filesystem. Bogus, non-existent, or absolute system paths are automatically pruned.
 4. **Topological Dependency Sort**: Performs a depth-first search (DFS) topological sort to correctly order OOT module paths based on their symbol dependencies, ensuring dependent modules are compiled in the exact order required.
-5. **Clean Array Block Generation**: Formats and prints a topologically sorted, fully configured `DLKM_SOURCES` array block to `stdout` which can be safely copy-pasted directly into `build.env`.
+5. **Clean Array Block Generation & Environment Updating**:
+   - Formats a topologically sorted, fully configured `DLKM_SOURCES` array block.
+   - If `--update-env` is passed, it surgically rewrites the `DLKM_SOURCES` block inside `build.env` directly, fully automating the developer workflow. Otherwise, it prints the block to `stdout`.
 
 ---
 
