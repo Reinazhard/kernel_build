@@ -127,7 +127,10 @@ def scan_directory_configs(dir_path, platforms=None):
                                         continue
                                     if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
                                         continue
-                                    val = val.strip('"\'')
+                                    if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
+                                        pass
+                                    else:
+                                        val = val.strip('"\'')
                                     configs[key] = val
                                 continue
                             
@@ -142,7 +145,10 @@ def scan_directory_configs(dir_path, platforms=None):
                                     continue
                                 if key.endswith('_ROOT') or key.endswith('_PATH') or key.endswith('_DIR'):
                                     continue
-                                val = val.strip('"\'')
+                                if (val.startswith('\\"') and val.endswith('\\"')) or (val.startswith('\\\'') and val.endswith('\\\'')):
+                                    pass
+                                else:
+                                    val = val.strip('"\'')
                                 configs[key] = val
                 except Exception:
                     pass
