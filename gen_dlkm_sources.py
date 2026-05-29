@@ -420,7 +420,44 @@ def parse_build_env():
                 pass
     return env_vars
 
+def update_build_env(new_dlkm_sources_lines):
+    paths = [
+        os.path.join(os.getcwd(), 'build.env'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build.env')
+    ]
+    env_file = None
+    for p in paths:
+        if os.path.isfile(p):
+            env_file = p
+            break
+            
+    if not env_file:
+        print("Error: build.env not found to update.", file=sys.stderr)
+        return
+        
+    try:
+        with open(env_file, 'r', encoding='utf-8', errors='ignore') as f:
+            content = f.read()
+            
+        pattern = r'(DLKM_SOURCES\s*=\s*\()(.*?)(\))'
+        new_content = "\n" + "\n".join(new_dlkm_sources_lines) + "\n"
+        
+        updated, count = re.subn(pattern, r'\1' + new_content + r'\3', content, flags=re.DOTALL)
+        if count > 0:
+            with open(env_file, 'w', encoding='utf-8') as f:
+                f.write(updated)
+            print(f"\n[+] Successfully updated {os.path.basename(env_file)} with the latest DLKM_SOURCES!", file=sys.stderr)
+        else:
+            print("Error: Could not locate DLKM_SOURCES block in build.env.", file=sys.stderr)
+    except Exception as e:
+        print(f"Error updating build.env: {e}", file=sys.stderr)
+
 def main():
+    update_env = False
+    if "--update-env" in sys.argv:
+        update_env = True
+        sys.argv.remove("--update-env")
+
     if len(sys.argv) < 3:
         print("Usage: python3 gen_dlkm_sources.py <oot_modules_dir> <modules_list_file> [platform1 platform2 ...]")
         sys.exit(1)
@@ -434,9 +471,20 @@ def main():
         target_env = os.environ.get("TARGET_PLATFORMS") or env_vars.get("TARGET_PLATFORMS", "")
         if target_env:
             platforms.extend([p.strip().lower() for p in re.split(r'[,\s]+', target_env) if p.strip()])
+            
         device_env = os.environ.get("DEVICE_NAME") or env_vars.get("DEVICE_NAME", "")
         if device_env:
-            platforms.append(device_env.strip().lower())
+            dev_clean = device_env.strip().lower()
+            platforms.append(dev_clean)
+            
+            # Built-in Device to SoC Platform mapping dictionary
+            device_to_soc = {
+                "annibale": "sun",
+                "annibale_perf": "sun",
+            }
+            if dev_clean in device_to_soc:
+                platforms.append(device_to_soc[dev_clean])
+                
         extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS") or env_vars.get("EXTRA_KBUILD_FLAGS", "")
         if extra_flags:
             matches = re.findall(r'\bCONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)\s*=\s*y\b', extra_flags)
@@ -564,12 +612,12 @@ def main():
     
     print("\n# --- Automatically Generated DLKM_SOURCES ---")
     print("DLKM_SOURCES=(")
+    new_dlkm_lines = []
     for path in sorted_found_paths:
         root_var = path_to_root_var[path]
         path_vars = scanned_path_variables.get(path, {})
         if root_var and root_var in path_vars:
             val = path_vars[root_var].strip()
-            # Verify that the override points to an actual existing relative directory!
             if val and (val.startswith('.') or not val.startswith('/')):
                 src_path = os.path.join(os.path.dirname(oot_dir), path)
                 full_override_path = os.path.join(src_path, val)
@@ -591,10 +639,16 @@ def main():
                 
         config_opts = " ".join(f"{k}={v}" for k, v in sorted(configs.items()))
         if config_opts:
-            print(f'    "{path}:{root_var}:{config_opts}"')
+            line = f'    "{path}:{root_var}:{config_opts}"'
         else:
-            print(f'    "{path}:{root_var}"')
+            line = f'    "{path}:{root_var}"'
+        
+        new_dlkm_lines.append(line)
+        print(line)
     print(")")
+    
+    if update_env:
+        update_build_env(new_dlkm_lines)
     
     if not_found_modules:
         print("\n# --- Modules Not Found in OOT Source Scan (In-Tree / GKI) ---")
