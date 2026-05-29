@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+import glob
 
 def parse_bzl_targets(filepath):
     targets = []
@@ -17,19 +18,133 @@ def parse_bzl_targets(filepath):
         pass
     return targets
 
-def evaluate_condition(cond_str, variables):
-    cond_str = cond_str.strip()
-    # Resolve variables: e.g. $(VAR)
-    resolved = cond_str
-    for _ in range(5):  # Resolve nested variables up to 5 times
-        new_resolved = re.sub(
-            r'\$\(([a-zA-Z0-9_-]+)\)',
-            lambda m: variables.get(m.group(1), ""),
-            resolved
-        )
-        if new_resolved == resolved:
+def match_pattern(word, pattern):
+    if '%' in pattern:
+        prefix, suffix = pattern.split('%', 1)
+        return word.startswith(prefix) and word.endswith(suffix) and len(word) >= len(prefix) + len(suffix)
+    return word == pattern
+
+def eval_wildcard(pattern, current_dir):
+    if not pattern:
+        return ""
+    old_cwd = os.getcwd()
+    if current_dir and os.path.isdir(current_dir):
+        os.chdir(current_dir)
+    try:
+        words = pattern.split()
+        results = []
+        for w in words:
+            matched = glob.glob(w)
+            results.extend(matched)
+        return " ".join(results)
+    except Exception:
+        return ""
+    finally:
+        os.chdir(old_cwd)
+
+def eval_filter(patterns_str, text_str):
+    patterns = patterns_str.split()
+    words = text_str.split()
+    filtered = []
+    for w in words:
+        if any(match_pattern(w, p) for p in patterns):
+            filtered.append(w)
+    return " ".join(filtered)
+
+def eval_filter_out(patterns_str, text_str):
+    patterns = patterns_str.split()
+    words = text_str.split()
+    filtered = []
+    for w in words:
+        if not any(match_pattern(w, p) for p in patterns):
+            filtered.append(w)
+    return " ".join(filtered)
+
+def eval_patsubst(pattern, replacement, text):
+    words = text.split()
+    results = []
+    for w in words:
+        if '%' in pattern:
+            prefix, suffix = pattern.split('%', 1)
+            if w.startswith(prefix) and w.endswith(suffix) and len(w) >= len(prefix) + len(suffix):
+                middle = w[len(prefix):len(w)-len(suffix)]
+                if '%' in replacement:
+                    rep_prefix, rep_suffix = replacement.split('%', 1)
+                    results.append(rep_prefix + middle + rep_suffix)
+                else:
+                    results.append(replacement)
+            else:
+                results.append(w)
+        else:
+            if w == pattern:
+                results.append(replacement)
+            else:
+                results.append(w)
+    return " ".join(results)
+
+def eval_addprefix(prefix, text):
+    return " ".join(prefix + w for w in text.split())
+
+def eval_addsuffix(suffix, text):
+    return " ".join(w + suffix for w in text.split())
+
+def eval_subst(from_str, to_str, text):
+    return text.replace(from_str, to_str)
+
+def evaluate_expression(expr, variables, current_dir=None):
+    resolved = expr
+    for _ in range(50):
+        m = re.search(r'\$\(([^()]+)\)', resolved)
+        if not m:
             break
-        resolved = new_resolved
+        inner_content = m.group(1)
+        parts = inner_content.split(' ', 1)
+        func_name = parts[0].strip()
+        
+        eval_val = ""
+        if len(parts) == 2 and func_name in ('wildcard', 'filter', 'filter-out', 'patsubst', 'addprefix', 'addsuffix', 'subst'):
+            args_str = parts[1]
+            args = args_str.split(',')
+            
+            if func_name == 'wildcard':
+                eval_val = eval_wildcard(args[0].strip(), current_dir)
+            elif func_name == 'filter':
+                pats = args[0].strip()
+                txt = args[1].strip() if len(args) > 1 else ""
+                eval_val = eval_filter(pats, txt)
+            elif func_name == 'filter-out':
+                pats = args[0].strip()
+                txt = args[1].strip() if len(args) > 1 else ""
+                eval_val = eval_filter_out(pats, txt)
+            elif func_name == 'patsubst':
+                pat = args[0].strip()
+                rep = args[1].strip() if len(args) > 1 else ""
+                txt = args[2].strip() if len(args) > 2 else ""
+                eval_val = eval_patsubst(pat, rep, txt)
+            elif func_name == 'addprefix':
+                prefix = args[0].strip()
+                txt = args[1].strip() if len(args) > 1 else ""
+                eval_val = eval_addprefix(prefix, txt)
+            elif func_name == 'addsuffix':
+                suffix = args[0].strip()
+                txt = args[1].strip() if len(args) > 1 else ""
+                eval_val = eval_addsuffix(suffix, txt)
+            elif func_name == 'subst':
+                frm = args[0]
+                to = args[1] if len(args) > 1 else ""
+                txt = args[2] if len(args) > 2 else ""
+                eval_val = eval_subst(frm, to, txt)
+        else:
+            var_name = inner_content.strip()
+            eval_val = variables.get(var_name, "")
+            
+        resolved = resolved[:m.start()] + eval_val + resolved[m.end():]
+        
+    return resolved
+
+def evaluate_condition(cond_str, variables, current_dir=None):
+    cond_str = cond_str.strip()
+    resolved = evaluate_expression(cond_str, variables, current_dir)
 
     # Parse arguments
     # Case 1: (arg1, arg2)
@@ -48,19 +163,27 @@ def evaluate_condition(cond_str, variables):
 
     return False
 
-def get_active_makefile_lines(filepath, platforms=None):
+def get_active_makefile_lines(filepath, platforms=None, variables=None, visited=None):
+    if visited is None:
+        visited = set()
+    if variables is None:
+        variables = {}
+        if platforms:
+            for p in platforms:
+                variables[f"CONFIG_ARCH_{p.upper()}"] = "y"
+                variables[f"CONFIG_SOC_{p.upper()}"] = "y"
+
+    filepath = os.path.abspath(filepath)
+    if filepath in visited:
+        return [], variables
+    visited.add(filepath)
+
     active_lines = []
-    # Seed variables
-    variables = {}
-    if platforms:
-        for p in platforms:
-            variables[f"CONFIG_ARCH_{p.upper()}"] = "y"
-            variables[f"CONFIG_SOC_{p.upper()}"] = "y"
+    current_dir = os.path.dirname(filepath)
 
     try:
         with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
-            # Join backslash continuation lines
             content = content.replace('\\\n', ' ').replace('\\\r\n', ' ')
             lines = content.splitlines()
             
@@ -73,13 +196,13 @@ def get_active_makefile_lines(filepath, platforms=None):
                 # Check for conditional lines
                 m_ifeq = re.match(r'^\s*ifeq\s+(.*)', stripped)
                 if m_ifeq:
-                    cond_val = evaluate_condition(m_ifeq.group(1), variables)
+                    cond_val = evaluate_condition(m_ifeq.group(1), variables, current_dir)
                     if_stack.append(cond_val)
                     continue
                     
                 m_ifneq = re.match(r'^\s*ifneq\s+(.*)', stripped)
                 if m_ifneq:
-                    cond_val = not evaluate_condition(m_ifneq.group(1), variables)
+                    cond_val = not evaluate_condition(m_ifneq.group(1), variables, current_dir)
                     if_stack.append(cond_val)
                     continue
                     
@@ -93,27 +216,72 @@ def get_active_makefile_lines(filepath, platforms=None):
                         if_stack.pop()
                     continue
                     
-                # Determine if current block is active
                 is_active = all(if_stack)
                 if not is_active:
                     continue
-                    
-                # Store local variable assignments in variables table to support condition resolution
-                m_var = re.match(r'^\s*([A-Za-z0-9_-]+)\s*(?:\?|:=|\+=|=)\s*(.*)', stripped)
+                
+                # Check for include directives
+                m_inc = re.match(r'^\s*-?include\s+(.*)', stripped)
+                if m_inc:
+                    include_paths = m_inc.group(1).split()
+                    for path_pattern in include_paths:
+                        vars_in_path = re.findall(r'\$\(([A-Za-z0-9_-]+)\)', path_pattern)
+                        for var_name in vars_in_path:
+                            if var_name.endswith('_ROOT') or var_name.endswith('_PATH') or var_name.endswith('_DIR'):
+                                if var_name not in variables or not variables[var_name]:
+                                    # Try different candidates
+                                    for candidate in ["", "./", "../", "..", "../../"]:
+                                        test_vars = variables.copy()
+                                        test_vars[var_name] = candidate
+                                        eval_path = evaluate_expression(path_pattern, test_vars, current_dir)
+                                        eval_path = os.path.normpath(eval_path)
+                                        
+                                        possible_paths = [
+                                            os.path.join(current_dir, eval_path),
+                                            os.path.join(os.getcwd(), eval_path),
+                                            eval_path
+                                        ]
+                                        if any(os.path.isfile(p) for p in possible_paths):
+                                            variables[var_name] = candidate
+                                            break
+                        
+                        resolved_path = evaluate_expression(path_pattern, variables, current_dir)
+                        resolved_path = os.path.normpath(resolved_path)
+                        
+                        actual_file = None
+                        possible_paths = [
+                            os.path.join(current_dir, resolved_path),
+                            os.path.join(os.getcwd(), resolved_path),
+                            resolved_path
+                        ]
+                        for p in possible_paths:
+                            if os.path.isfile(p):
+                                actual_file = p
+                                break
+                                
+                        if actual_file:
+                            inc_lines, variables = get_active_makefile_lines(actual_file, platforms, variables, visited)
+                            active_lines.extend(inc_lines)
+                    continue
+
+                # Store local variable assignments
+                m_var = re.match(r'^\s*([A-Za-z0-9_-]+)\s*(?:\?=|:=|\+=|=)\s*(.*)', stripped)
                 if m_var:
                     name = m_var.group(1).strip()
                     val = m_var.group(2).strip()
-                    variables[name] = val
+                    evaluated_val = evaluate_expression(val, variables, current_dir)
+                    variables[name] = evaluated_val
                     
                 active_lines.append(stripped)
     except Exception:
         pass
+
     return active_lines, variables
 
 def parse_makefile_targets(filepath, platforms=None):
     targets = []
     root_var = None
-    lines, _ = get_active_makefile_lines(filepath, platforms)
+    lines, variables = get_active_makefile_lines(filepath, platforms)
     for line in lines:
         line_lower = line.lower()
         if any(x in line_lower for x in ('ccflags', 'cflags', 'cppflags')):
@@ -121,7 +289,7 @@ def parse_makefile_targets(filepath, platforms=None):
         m_obj = re.search(r'\bobj-[a-zA-Z0-9_$()_-]+\s*\+?=\s*([a-zA-Z0-9_-]+)\.o', line)
         if m_obj:
             targets.append(m_obj.group(1))
-        m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?|:=|\+=|=)', line)
+        m_root = re.search(r'(?<!-D)(?<!-)\b([A-Z0-9_-]+_(?:ROOT|PATH|DIR))\s*(?:\?=|:=|\+=|=)', line)
         if m_root:
             candidate = m_root.group(1)
             if (candidate != "KERNEL_ROOT" and 
@@ -129,18 +297,13 @@ def parse_makefile_targets(filepath, platforms=None):
                 "DATARMNET" not in candidate and 
                 "RMNET_CORE" not in candidate):
                 root_var = candidate
-    return targets, root_var
+    return targets, root_var, variables
 
 def parse_makefile_dependencies(filepath, platforms=None):
     deps = []
     lines, variables = get_active_makefile_lines(filepath, platforms)
     for line in lines:
-        # Perform variable substitution: $(VAR) -> value
-        substituted_line = line
-        for var_ref in re.findall(r'\$\(([A-Za-z0-9_-]+)\)', substituted_line):
-            if var_ref in variables:
-                substituted_line = substituted_line.replace(f"$({var_ref})", variables[var_ref])
-                
+        substituted_line = evaluate_expression(line, variables, os.path.dirname(filepath))
         matches = re.findall(r'\bKBUILD_EXTRA_SYMBOLS\s*(?:\+?=|:=)\s*.*?(?:\.\./|/)([^/]+)/Module\.symvers', substituted_line)
         for m in matches:
             if m not in deps:
@@ -164,12 +327,11 @@ def scan_directory_configs(dir_path, platforms=None):
                 
             if f in ('Makefile', 'Kbuild') or f.endswith('.mk') or f.endswith('.conf'):
                 filepath = os.path.join(root, f)
-                lines, _ = get_active_makefile_lines(filepath, platforms)
+                lines, variables = get_active_makefile_lines(filepath, platforms)
                 for line in lines:
-                    # 1. Parse KBUILD_OPTIONS assignments
-                    m_kbuild = re.search(r'\bKBUILD_OPTIONS\s*(?:\?|:=|\+=|=)\s*(.*)', line)
+                    m_kbuild = re.search(r'\bKBUILD_OPTIONS\s*(?:\?=|:=|\+=|=)\s*(.*)', line)
                     if m_kbuild:
-                        opt_str = m_kbuild.group(1).strip()
+                        opt_str = evaluate_expression(m_kbuild.group(1).strip(), variables, root)
                         for key, val in re.findall(r'\b([a-zA-Z0-9_-]+)=(\S+)', opt_str):
                             if '$(' in val or ')' in val:
                                 continue
@@ -184,11 +346,10 @@ def scan_directory_configs(dir_path, platforms=None):
                             configs[key] = val
                         continue
                     
-                    # 2. Parse direct CONFIG_* or MODNAME assignments
-                    m_direct = re.search(r'^\s*(?:export\s+)?\b(CONFIG_[A-Z0-9_-]+|MODNAME)\s*(?:\?|:=|\+=|=)\s*(\S+)', line)
+                    m_direct = re.search(r'^\s*(?:export\s+)?\b(CONFIG_[A-Z0-9_-]+|MODNAME)\s*(?:\?=|:=|\+=|=)\s*(\S+)', line)
                     if m_direct:
                         key = m_direct.group(1)
-                        val = m_direct.group(2)
+                        val = evaluate_expression(m_direct.group(2), variables, root)
                         if '$(' in val or ')' in val:
                             continue
                         if key == 'KBUILD_EXTRA_SYMBOLS':
@@ -202,22 +363,15 @@ def scan_directory_configs(dir_path, platforms=None):
                         configs[key] = val
     return configs
 
-
 def get_rollup_path(rel_path, oot_dir):
     parts = rel_path.split('/')
-    
-    # Traverse from the shallowest directory under oot_dir down to the full path.
-    # The first ancestor containing a Makefile or Kbuild is our rolled-up path.
     for i in range(1, len(parts) + 1):
         ancestor = '/'.join(parts[:i])
         ancestor_full = os.path.join(os.path.dirname(oot_dir.rstrip('/')), ancestor)
-        
-        # Ensure we are inside the out-of-tree directory
         if ancestor.startswith(os.path.basename(oot_dir.rstrip('/')) + '/'):
             if os.path.isdir(ancestor_full):
                 if any(os.path.isfile(os.path.join(ancestor_full, f)) for f in ('Makefile', 'Kbuild')):
                     return ancestor
-                    
     return rel_path
 
 def topological_sort(nodes, edges):
@@ -244,7 +398,6 @@ def topological_sort(nodes, edges):
 
 def parse_build_env():
     env_vars = {}
-    # Check current working directory, then script's directory for build.env
     paths = [
         os.path.join(os.getcwd(), 'build.env'),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build.env')
@@ -275,31 +428,20 @@ def main():
     oot_dir = sys.argv[1]
     modules_file = sys.argv[2]
     
-    # Detect target platforms:
-    # 1. Trailing command-line arguments override everything
     platforms = [p.lower() for p in sys.argv[3:]]
     if not platforms:
-        # Load variables from build.env file if present
         env_vars = parse_build_env()
-        
-        # 2. Check TARGET_PLATFORMS environment variable or parsed build.env variable
         target_env = os.environ.get("TARGET_PLATFORMS") or env_vars.get("TARGET_PLATFORMS", "")
         if target_env:
             platforms.extend([p.strip().lower() for p in re.split(r'[,\s]+', target_env) if p.strip()])
-            
-        # 3. Check DEVICE_NAME environment variable or parsed build.env variable
         device_env = os.environ.get("DEVICE_NAME") or env_vars.get("DEVICE_NAME", "")
         if device_env:
             platforms.append(device_env.strip().lower())
-            
-        # 4. Check EXTRA_KBUILD_FLAGS environment variable or parsed build.env variable
         extra_flags = os.environ.get("EXTRA_KBUILD_FLAGS") or env_vars.get("EXTRA_KBUILD_FLAGS", "")
         if extra_flags:
             matches = re.findall(r'\bCONFIG_(?:ARCH|SOC)_([A-Za-z0-9_-]+)\s*=\s*y\b', extra_flags)
             if matches:
                 platforms.extend([m.lower() for m in matches])
-                
-        # De-duplicate while preserving order
         seen = set()
         platforms = [x for x in platforms if not (x in seen or seen.add(x))]
     
@@ -311,46 +453,42 @@ def main():
         print(f"Error: File {modules_file} not found.")
         sys.exit(1)
         
-    # Read modules load list
     wanted_modules = set()
     with open(modules_file, 'r') as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith('#'):
                 continue
-            # Remove path and .ko suffix
             name = os.path.basename(line)
             if name.endswith('.ko'):
                 name = name[:-3]
-            # Replace dashes with underscores because sometimes rule/module names mismatch
             wanted_modules.add(name.replace('-', '_'))
             
-    # Scan the OOT directory
-    # We map: target_name -> (source_subdir, root_variable)
     mapping = {}
-    # We map: source_subdir -> list of dependency folder suffixes (e.g. 'mmrm-driver')
     path_dependencies = {}
     scanned_path_to_root_var = {}
+    scanned_path_variables = {}
     
     for root, dirs, files in os.walk(oot_dir):
         targets = []
         root_var = None
         deps = []
+        accumulated_vars = {}
         
-        # Parse all Makefiles/Kbuilds in this directory
         for f in files:
             if f in ('Makefile', 'Kbuild'):
                 makefile_path = os.path.join(root, f)
-                t, rv = parse_makefile_targets(makefile_path, platforms)
+                t, rv, vars_tbl = parse_makefile_targets(makefile_path, platforms)
                 targets.extend(t)
                 if rv and not root_var:
                     root_var = rv
+                accumulated_vars.update(vars_tbl)
+                
                 d = parse_makefile_dependencies(makefile_path, platforms)
                 for dep in d:
                     if dep not in deps:
                         deps.append(dep)
             
-        # Also parse bzl files in the same directory for rule/macro target names
         for f in files:
             if f.endswith('.bzl'):
                 bzl_targets = parse_bzl_targets(os.path.join(root, f))
@@ -362,17 +500,14 @@ def main():
         if targets:
             for t in targets:
                 t_clean = t.replace('-', '_')
-                # If we don't have a root_var, try to search up the directory tree or use directory name
                 cur_root_var = root_var
                 if not cur_root_var:
-                    # Look in parent Makefile
                     parent_makefile = os.path.join(os.path.dirname(root), 'Makefile')
                     if os.path.isfile(parent_makefile):
-                        _, p_root = parse_makefile_targets(parent_makefile, platforms)
+                        _, p_root, _ = parse_makefile_targets(parent_makefile, platforms)
                         cur_root_var = p_root
                         
                 if not cur_root_var:
-                    # Guess based on folder name: e.g. video-driver -> VIDEO_ROOT
                     folder_name = os.path.basename(root)
                     if folder_name.endswith('-driver') or folder_name.endswith('-kernel') or folder_name.endswith('-modules'):
                         clean_folder = folder_name.replace('-driver', '').replace('-kernel', '').replace('-modules', '').upper()
@@ -382,8 +517,8 @@ def main():
                         
                 mapping[t_clean] = (rel_path, cur_root_var)
             scanned_path_to_root_var[rel_path] = cur_root_var
+            scanned_path_variables[rel_path] = accumulated_vars
                 
-    # Identify wanted resolved paths
     found_paths = set()
     path_to_root_var = {}
     not_found_modules = set()
@@ -394,7 +529,6 @@ def main():
         if mod in mapping:
             path, root_var = mapping[mod]
         else:
-            # Try partial matching or fallback
             for target_name, (p, rv) in mapping.items():
                 if mod in target_name or target_name in mod:
                     path, root_var = p, rv
@@ -411,11 +545,9 @@ def main():
         else:
             not_found_modules.add(mod)
             
-    # Resolve topological dependency edges between found paths
     edges = {}
     for path in found_paths:
         edges[path] = []
-        # Accumulate dependencies for this path and any subfolders rolled into it
         accumulated_deps = []
         for sub_path, sub_deps in path_dependencies.items():
             if sub_path == path or get_rollup_path(sub_path, oot_dir) == path:
@@ -424,31 +556,34 @@ def main():
                         accumulated_deps.append(dep)
                         
         for dep in accumulated_deps:
-            # Search for another path in found_paths where dep appears as a path component
             for other_path in found_paths:
                 if other_path != path and dep in other_path.split('/'):
                     edges[path].append(other_path)
                     
-    # Sort paths topologically based on build dependencies
     sorted_found_paths = topological_sort(found_paths, edges)
     
-    # Generate DLKM_SOURCES
     print("\n# --- Automatically Generated DLKM_SOURCES ---")
     print("DLKM_SOURCES=(")
     for path in sorted_found_paths:
         root_var = path_to_root_var[path]
+        path_vars = scanned_path_variables.get(path, {})
+        if root_var and root_var in path_vars:
+            val = path_vars[root_var].strip()
+            # Verify that the override points to an actual existing relative directory!
+            if val and (val.startswith('.') or not val.startswith('/')):
+                src_path = os.path.join(os.path.dirname(oot_dir), path)
+                full_override_path = os.path.join(src_path, val)
+                if os.path.isdir(full_override_path):
+                    root_var = f"{root_var}={val}"
+                
         configs = scan_directory_configs(os.path.join(os.path.dirname(oot_dir), path), platforms)
         
-        # Dynamically assign MODNAME if missing in configs
         if 'MODNAME' not in configs:
-            # Completely filter out template/macro strings containing format braces
             matched_targets = [
                 t for t, (p, rv) in mapping.items() 
                 if get_rollup_path(p, oot_dir) == path and '{' not in t and '}' not in t
             ]
-            
-            # Prioritize wanted modules first
-            wanted_matched = [t for t in matched_targets if t in wanted_modules]
+            wanted_matched = [t for t in wanted_modules if t in matched_targets]
             if wanted_matched:
                 configs['MODNAME'] = sorted(wanted_matched)[0]
             elif matched_targets:
@@ -461,7 +596,6 @@ def main():
             print(f'    "{path}:{root_var}"')
     print(")")
     
-    # Print not found modules at the bottom
     if not_found_modules:
         print("\n# --- Modules Not Found in OOT Source Scan (In-Tree / GKI) ---")
         for mod in sorted(not_found_modules):
